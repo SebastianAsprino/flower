@@ -1,0 +1,245 @@
+<script>
+  import { onMount } from 'svelte';
+  import { World } from './engine/world.js';
+  import { SPECIES, LATIN } from './engine/field.js';
+  import { TITULO, DEDICATORIA } from './config.js';
+
+  const HORAS = [
+    { h: 6.55, n: 'amanecer' },
+    { h: 11, n: 'mediodía' },
+    { h: 17.66, n: 'atardecer' },
+    { h: 21.4, n: 'noche' },
+  ];
+  const TECLAS = [
+    ['W A S D', 'caminar'], ['Shift', 'correr'], ['Ctrl', 'agacharse'], ['clic', 'sembrar'],
+    ['1–6', 'elegir flor'], ['T', 'cambiar la hora'], ['C', 'ver el código'], ['F', 'volar'], ['Esc', 'soltar el mouse'],
+  ];
+
+  let canvas, world;
+  let listo = $state(false), dentro = $state(false), fallo = $state('');
+  let hora = $state(17.66), especie = $state(1), vista = $state(null), sembradas = $state(0);
+  let codigo = $state(false), vuelo = $state(false), sonido = $state(true), capturado = $state(false), oculto = $state(false), ayuda = $state(true);
+  let palanca = $state(null);
+  const tactil = matchMedia('(pointer: coarse)').matches;
+  const reloj = $derived(`${String(Math.floor(hora) % 24).padStart(2, '0')}:${String(Math.floor((hora % 1) * 60)).padStart(2, '0')}`);
+
+  onMount(() => {
+    let timer;
+    // un respiro para que el fondo pinte antes de levantar el mundo
+    const id = setTimeout(() => {
+      try {
+        world = new World(canvas);
+      } catch (e) {
+        console.error(e);
+        fallo = 'Tu navegador no pudo iniciar WebGL 2. Activá la aceleración por hardware y recargá la página.';
+        return;
+      }
+      if (import.meta.env.DEV) window.__w = world;
+      sembradas = world.plantedCount;
+      world.start();
+      requestAnimationFrame(() => requestAnimationFrame(() => (listo = true)));
+      timer = setInterval(() => {
+        const c = world.camera;
+        const s = dentro ? world.flowers.lookAt(c.position, c.getWorldDirection(c.position.clone())) : null;
+        vista = s === null ? null : SPECIES[s];
+      }, 160);
+    }, 30);
+    const lock = () => (capturado = document.pointerLockElement === canvas);
+    document.addEventListener('pointerlockchange', lock);
+    return () => { clearTimeout(id); clearInterval(timer); document.removeEventListener('pointerlockchange', lock); world?.dispose(); };
+  });
+
+  function capturar() {
+    if (!tactil) canvas.requestPointerLock?.()?.catch?.(() => {});
+  }
+  function entrar() {
+    dentro = true;
+    world.controls.active = true;
+    if (sonido) world.audio.toggle(true);
+    capturar();
+    setTimeout(() => (ayuda = false), 14000);
+  }
+  function sembrar() {
+    if (world.plant(especie)) sembradas = world.plantedCount;
+  }
+  function clic() {
+    if (!dentro) return;
+    if (capturado) sembrar();
+    else if (!tactil) capturar();
+  }
+  const ponerHora = (h) => { hora = h; world.hourTarget = h; };
+  function siguienteHora() {
+    const i = HORAS.findIndex((x) => x.h > hora + 0.2);
+    ponerHora(HORAS[i < 0 ? 0 : i].h);
+  }
+  const verCodigo = () => (codigo = world.toggleCode());
+  const volar = () => {
+    vuelo = world.controls.fly = !vuelo;
+    if (vuelo) world.controls.vel.y = 3;
+  };
+  const sonar = () => { sonido = !sonido; world.audio.toggle(sonido); };
+
+  function tecla(e) {
+    if (!dentro || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+    const k = e.key.toLowerCase();
+    if (k >= '1' && k <= '6') especie = +k - 1;
+    else if (k === 't') siguienteHora();
+    else if (k === 'c') verCodigo();
+    else if (k === 'f') volar();
+    else if (k === 'm') sonar();
+    else if (k === 'h') oculto = !oculto;
+    else if (k === '?') ayuda = !ayuda;
+  }
+
+  // táctil: mitad izquierda camina, mitad derecha mira, toque corto siembra
+  const dedos = new Map();
+  function baja(e) {
+    if (e.pointerType === 'mouse' || !dentro) return;
+    canvas.setPointerCapture(e.pointerId);
+    const izq = e.clientX < innerWidth / 2 && !palanca;
+    dedos.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t: performance.now(), izq });
+    if (izq) palanca = { x: e.clientX, y: e.clientY, dx: 0, dy: 0 };
+  }
+  function mueve(e) {
+    const d = dedos.get(e.pointerId);
+    if (!d) return;
+    if (d.izq) {
+      let dx = (e.clientX - d.x0) / 52, dy = (e.clientY - d.y0) / 52;
+      const l = Math.max(1, Math.hypot(dx, dy));
+      dx /= l; dy /= l;
+      world.controls.stick = { x: dx, y: dy };
+      palanca = { x: d.x0, y: d.y0, dx, dy };
+    } else world.controls.look(-(e.clientX - d.x), -(e.clientY - d.y), 0.0052);
+    d.x = e.clientX; d.y = e.clientY;
+  }
+  function sube(e) {
+    const d = dedos.get(e.pointerId);
+    if (!d) return;
+    dedos.delete(e.pointerId);
+    if (d.izq) { palanca = null; world.controls.stick = { x: 0, y: 0 }; }
+    if (e.type === 'pointerup' && performance.now() - d.t < 260 && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 9) sembrar();
+  }
+</script>
+
+<svelte:window onkeydown={tecla} />
+
+<canvas bind:this={canvas} onclick={clic} onpointerdown={baja} onpointermove={mueve} onpointerup={sube} onpointercancel={sube} aria-label="Campo de flores en 3D"></canvas>
+
+<div class="velo" class:abierto={listo && !fallo}></div>
+
+{#if fallo}
+  <p class="fallo" role="alert">{fallo}</p>
+{:else if !dentro}
+  <main class="portada" class:listo>
+    <h1>{TITULO}</h1>
+    {#if DEDICATORIA}<p class="dedicatoria">{DEDICATORIA}</p>{/if}
+    <p>Un campo sin final. No hay fotos ni modelos: cada pétalo es una función.</p>
+    <button class="entrar" onclick={entrar} disabled={!listo}>Entrar al campo</button>
+  </main>
+{:else}
+  <div class="hud" class:oculto class:libre={!capturado}>
+    {#if capturado}<i class="mira" class:sobre={vista}></i>{/if}
+
+    <div class="ficha" class:visible={vista}>
+      {#if vista}<em>{LATIN[vista]}</em><span>{vista}</span>{/if}
+    </div>
+
+    {#if ayuda && !tactil}
+      <dl class="ayuda">
+        {#each TECLAS as [k, v]}<div><dt>{k}</dt><dd>{v}</dd></div>{/each}
+      </dl>
+    {:else if ayuda}
+      <p class="ayuda toque">Izquierda para caminar, derecha para mirar. Un toque siembra.</p>
+    {/if}
+
+    <footer>
+      <div class="semillas" role="radiogroup" aria-label="Flor para sembrar">
+        {#each SPECIES as s, i}
+          <button role="radio" aria-checked={especie === i} class:activa={especie === i} onclick={() => (especie = i)}>{s}</button>
+        {/each}
+        {#if sembradas}
+          <button class="borrar" onclick={() => { world.clearPlanted(); sembradas = 0; }}>quitar mis {sembradas}</button>
+        {/if}
+      </div>
+
+      <div class="dia">
+        <span class="reloj">{reloj}</span>
+        <input type="range" min="4.5" max="24" step="0.01" value={hora} oninput={(e) => ponerHora(+e.currentTarget.value)} aria-label="Hora del día" aria-valuetext={reloj} />
+        <div class="horas">
+          {#each HORAS as { h, n }}<button class:activa={Math.abs(h - hora) < 0.3} onclick={() => ponerHora(h)}>{n}</button>{/each}
+        </div>
+      </div>
+
+      <div class="modos">
+        <button aria-pressed={codigo} class:activa={codigo} onclick={verCodigo}>código</button>
+        <button aria-pressed={vuelo} class:activa={vuelo} onclick={volar}>volar</button>
+        <button aria-pressed={sonido} class:activa={sonido} onclick={sonar}>sonido</button>
+      </div>
+    </footer>
+  </div>
+  {#if palanca}
+    <div class="palanca" style:left="{palanca.x}px" style:top="{palanca.y}px"><i style:transform="translate({palanca.dx * 34}px, {palanca.dy * 34}px)"></i></div>
+  {/if}
+{/if}
+
+<style>
+  .portada::before { content: ''; position: fixed; inset: 0; z-index: -1; background: radial-gradient(ellipse 60rem 40rem at 0 100%, rgb(18 11 8 / 0.62), transparent 72%); }
+  .velo { position: fixed; inset: 0; background: #14100d; pointer-events: none; transition: opacity 2.2s ease; }
+  .velo.abierto { opacity: 0; }
+  .fallo { position: fixed; inset: 0; margin: auto; width: min(30ch, 86vw); height: fit-content; text-align: center; font-size: 1.25rem; }
+
+  .portada { position: fixed; left: clamp(22px, 6vw, 96px); bottom: clamp(30px, 9vh, 96px); width: min(25rem, calc(100vw - 44px)); text-shadow: var(--sombra); opacity: 0; transition: opacity 1.8s 0.7s ease; }
+  .portada.listo { opacity: 1; }
+  h1 { margin: 0 0 0.24em 0.06em; font-weight: 400; font-style: italic; font-size: clamp(5rem, 15vw, 10.5rem); line-height: 0.78; letter-spacing: -0.035em; }
+  .portada p { margin: 1.1rem 0 1.5rem; font-size: 1.3rem; line-height: 1.32; text-wrap: balance; }
+  .portada .dedicatoria { font-style: italic; margin-bottom: 0; }
+  .entrar { font-size: 1.3rem; padding: 0.42em 1.15em 0.5em; border-radius: 2em; background: var(--papel); color: #2a1a14; text-shadow: none; transition: background 0.2s, transform 0.2s; }
+  .entrar:hover { background: #fff; }
+  .entrar:active { transform: scale(0.97); }
+
+  .hud { position: fixed; inset: 0; pointer-events: none; text-shadow: var(--sombra); transition: opacity 0.5s; }
+  .hud.oculto { opacity: 0; visibility: hidden; }
+  .mira { position: absolute; left: 50%; top: 50%; width: 5px; height: 5px; margin: -2.5px; border-radius: 50%; background: var(--papel); opacity: 0.5; transition: transform 0.25s, opacity 0.25s; }
+  .mira.sobre { transform: scale(1.7); opacity: 0.95; }
+  .ficha { position: absolute; left: 50%; top: calc(50% + 26px); transform: translateX(-50%); text-align: center; white-space: nowrap; opacity: 0; transition: opacity 0.3s; }
+  .ficha.visible { opacity: 1; }
+  .ficha em { display: block; font-size: 1.4rem; }
+  .ficha span { color: var(--papel-2); }
+
+  .ayuda { position: absolute; left: clamp(18px, 3vw, 44px); top: clamp(18px, 4vh, 44px); margin: 0; animation: llega 1.2s 0.6s both; }
+  .ayuda::before { content: ''; position: absolute; inset: -60px -90px -70px -60px; z-index: -1; background: radial-gradient(closest-side, rgb(18 11 8 / 0.6), transparent); }
+  .ayuda div { display: grid; grid-template-columns: 5.2em 1fr; }
+  .ayuda dt { font-style: italic; }
+  .ayuda dd { margin: 0; color: var(--papel-2); }
+  .ayuda.toque { max-width: 22ch; }
+  @keyframes llega { from { opacity: 0; } }
+
+  footer { position: absolute; inset: auto 0 0; padding: 70px clamp(18px, 3vw, 44px) max(20px, env(safe-area-inset-bottom)); display: grid; grid-template-columns: 1fr minmax(280px, 25rem) 1fr; align-items: end; gap: 28px; background: linear-gradient(transparent, rgb(18 11 8 / 0.72)); opacity: 0.9; transition: opacity 0.4s; }
+  .libre footer { opacity: 1; }
+  .libre footer :is(button, input) { pointer-events: auto; }
+  .semillas, .modos, .horas { display: flex; flex-wrap: wrap; gap: 2px 15px; }
+  .modos { justify-content: flex-end; }
+  .horas { justify-content: space-between; }
+  footer button { color: var(--papel-2); padding: 5px 0; border-bottom: 1px solid transparent; transition: color 0.2s; }
+  footer button:hover { color: #fff; }
+  footer button.activa { color: #fff; font-style: italic; border-color: currentColor; }
+  .borrar { flex-basis: 100%; text-align: left; font-size: 0.9rem; }
+  .dia { text-align: center; }
+  .reloj { font-size: 1.5rem; font-variant-numeric: lining-nums tabular-nums; }
+  input { -webkit-appearance: none; appearance: none; display: block; width: 100%; height: 26px; margin: 0; background: linear-gradient(var(--papel-3), var(--papel-3)) center / 100% 1px no-repeat; cursor: grab; }
+  input::-webkit-slider-thumb { -webkit-appearance: none; width: 17px; height: 17px; border-radius: 50%; background: #ffe2ad; box-shadow: 0 0 18px 5px rgb(255 190 110 / 0.5); }
+  input::-moz-range-thumb { border: 0; width: 17px; height: 17px; border-radius: 50%; background: #ffe2ad; box-shadow: 0 0 18px 5px rgb(255 190 110 / 0.5); }
+
+  .palanca { position: fixed; width: 104px; height: 104px; margin: -52px; border: 1px solid var(--papel-3); border-radius: 50%; pointer-events: none; }
+  .palanca i { position: absolute; inset: 32px; border-radius: 50%; background: var(--papel-2); }
+
+  @media (max-width: 860px) {
+    footer { grid-template-columns: 1fr; gap: 8px; padding-top: 50px; }
+    .dia { order: -1; }
+    .semillas, .modos { justify-content: center; }
+    .borrar { text-align: center; }
+    footer button { padding: 9px 0; font-size: 1rem; }
+    .semillas { gap: 2px 11px; }
+  }
+  @media (max-height: 460px) { .horas { display: none; } h1 { font-size: 5rem; } }
+</style>
