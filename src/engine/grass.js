@@ -12,7 +12,7 @@ const RINGS = [{ d: 0, seg: 4 }, { d: 5, seg: 3 }, { d: 12, seg: 2 }, { d: 26, s
 const VERT = /* glsl */ `
 ${COMMON}
 attribute vec4 aB; attribute vec3 iC;
-varying vec3 vW, vN, vL, vA; varying vec4 vK;
+centroid varying vec3 vW, vN, vL, vA; centroid varying vec4 vK;
 void main(){
   vec2 r = position.xz; float t = position.y;
   if(iC.z<.25) r = r.yx; else if(iC.z<.5) r.x = 4.-r.x; else if(iC.z<.75) r = 4.-r;
@@ -36,7 +36,7 @@ void main(){
   vec3 V = normalize(uCam-p);
   vec2 side = normalize(mix(vec2(-dir.y,dir.x), vec2(-V.z,V.x)*sign(dot(vec2(-V.z,V.x),vec2(-dir.y,dir.x))+1e-4), .45));
   float wd0 = mix(.0062,.0105,aB.z)/pow(keep,.66);
-  wd0 = max(wd0, dist*uPix*1.5);
+  wd0 = max(wd0, dist*uPix*2.1);
   float prof = mix(pow(1.-t,.65)*(.75+.5*t), .32+1.5*smoothstep(.70,.82,t)*smoothstep(1.,.88,t), spike);
   p.xz += side*aB.x*wd0*prof*.5;
   vec3 bn = normalize(vec3(dir.x, .55, dir.y)); bn.xz += side*aB.x*.55;
@@ -62,7 +62,7 @@ const FRAG = /* glsl */ `
 ${COMMON}
 ${GRASS_COLOR}
 uniform float uCodeGain;
-varying vec3 vW, vN, vL, vA; varying vec4 vK;
+centroid varying vec3 vW, vN, vL, vA; centroid varying vec4 vK;
 void main(){
   float t = vK.x;
   vec3 N = normalize(vN), V = normalize(uCam-vW);

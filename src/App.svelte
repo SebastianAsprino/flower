@@ -10,12 +10,8 @@
     { h: 17.66, n: 'atardecer' },
     { h: 21.4, n: 'noche' },
   ];
-  const TECLAS = [
-    ['W A S D', 'caminar'], ['Shift', 'correr'], ['Ctrl', 'agacharse'], ['clic', 'sembrar'],
-    ['1–6', 'elegir flor'], ['T', 'cambiar la hora'], ['C', 'ver el código'], ['F', 'volar'], ['Esc', 'soltar el mouse'],
-  ];
 
-  let canvas, world;
+  let canvas, world, cierre;
   let listo = $state(false), dentro = $state(false), fallo = $state('');
   let hora = $state(17.66), especie = $state(1), vista = $state(null), sembradas = $state(0);
   let codigo = $state(false), vuelo = $state(false), sonido = $state(true), capturado = $state(false), oculto = $state(false), ayuda = $state(true);
@@ -57,7 +53,7 @@
     world.controls.active = true;
     if (sonido) world.audio.toggle(true);
     capturar();
-    setTimeout(() => (ayuda = false), 14000);
+    cierre = setTimeout(() => (ayuda = false), 14000);
   }
   function sembrar() {
     if (world.plant(especie)) sembradas = world.plantedCount;
@@ -79,6 +75,21 @@
   };
   const sonar = () => { sonido = !sonido; world.audio.toggle(sonido); };
 
+  // menú de acciones (tecla Q): sirve de ayuda y también de botonera
+  const ACCIONES = $derived([
+    ['W A S D', 'caminar'], ['Shift', 'correr'], ['Ctrl', vuelo ? 'bajar' : 'agacharse'],
+    ['clic', `sembrar ${SPECIES[especie]}`, sembrar], ['1–6', 'elegir otra flor', () => (especie = (especie + 1) % 6)],
+    ['T', 'cambiar la hora', siguienteHora], ['C', codigo ? 'salir del código' : 'ver el código', verCodigo],
+    ['F', vuelo ? 'aterrizar' : 'volar (Espacio sube)', volar], ['M', sonido ? 'silenciar' : 'activar el sonido', sonar],
+    ['H', 'ocultar la interfaz', () => (oculto = true)], ['Esc', 'soltar el mouse'],
+  ]);
+
+  function menu() {
+    clearTimeout(cierre); // si lo abrís vos, se queda abierto
+    ayuda = oculto || !ayuda;
+    oculto = false;
+  }
+
   function tecla(e) {
     if (!dentro || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
     const k = e.key.toLowerCase();
@@ -88,7 +99,7 @@
     else if (k === 'f') volar();
     else if (k === 'm') sonar();
     else if (k === 'h') oculto = !oculto;
-    else if (k === '?') ayuda = !ayuda;
+    else if (k === 'q' || k === '?') menu();
   }
 
   // táctil: mitad izquierda camina, mitad derecha mira, toque corto siembra
@@ -133,7 +144,6 @@
   <main class="portada" class:listo>
     <h1>{TITULO}</h1>
     {#if DEDICATORIA}<p class="dedicatoria">{DEDICATORIA}</p>{/if}
-    <p>Un campo sin final. No hay fotos ni modelos: cada pétalo es una función.</p>
     <button class="entrar" onclick={entrar} disabled={!listo}>Entrar al campo</button>
   </main>
 {:else}
@@ -144,13 +154,21 @@
       {#if vista}<em>{LATIN[vista]}</em><span>{vista}</span>{/if}
     </div>
 
-    {#if ayuda && !tactil}
-      <dl class="ayuda">
-        {#each TECLAS as [k, v]}<div><dt>{k}</dt><dd>{v}</dd></div>{/each}
-      </dl>
-    {:else if ayuda}
-      <p class="ayuda toque">Izquierda para caminar, derecha para mirar. Un toque siembra.</p>
-    {/if}
+    <section class="menu" class:abierto={ayuda}>
+      <button class="titulo" aria-expanded={ayuda} onclick={menu}>
+        {#if !tactil}<kbd>Q</kbd>{/if}{ayuda ? 'cerrar menú' : 'acciones'}
+      </button>
+      {#if ayuda}
+        {#if tactil}<p>Izquierda para caminar, derecha para mirar. Un toque siembra.</p>{/if}
+        <ul>
+          {#each ACCIONES as [k, v, fn]}
+            {#if !tactil || fn}
+              <li>{#if fn}<button onclick={fn}>{#if !tactil}<kbd>{k}</kbd>{/if}{v}</button>{:else}<span><kbd>{k}</kbd>{v}</span>{/if}</li>
+            {/if}
+          {/each}
+        </ul>
+      {/if}
+    </section>
 
     <footer>
       <div class="semillas" role="radiogroup" aria-label="Flor para sembrar">
@@ -190,9 +208,8 @@
 
   .portada { position: fixed; left: clamp(22px, 6vw, 96px); bottom: clamp(30px, 9vh, 96px); width: min(25rem, calc(100vw - 44px)); text-shadow: var(--sombra); opacity: 0; transition: opacity 1.8s 0.7s ease; }
   .portada.listo { opacity: 1; }
-  h1 { margin: 0 0 0.24em 0.06em; font-weight: 400; font-style: italic; font-size: clamp(5rem, 15vw, 10.5rem); line-height: 0.78; letter-spacing: -0.035em; }
-  .portada p { margin: 1.1rem 0 1.5rem; font-size: 1.3rem; line-height: 1.32; text-wrap: balance; }
-  .portada .dedicatoria { font-style: italic; margin-bottom: 0; }
+  h1 { margin: 0 0 0.36em 0.06em; font-weight: 400; font-style: italic; font-size: clamp(5rem, 15vw, 10.5rem); line-height: 0.78; letter-spacing: -0.035em; }
+  .dedicatoria { margin: 1.1rem 0 1.5rem; font: italic 1.3rem/1.32 'EB Garamond', Georgia, serif; text-wrap: balance; }
   .entrar { font-size: 1.3rem; padding: 0.42em 1.15em 0.5em; border-radius: 2em; background: var(--papel); color: #2a1a14; text-shadow: none; transition: background 0.2s, transform 0.2s; }
   .entrar:hover { background: #fff; }
   .entrar:active { transform: scale(0.97); }
@@ -206,12 +223,15 @@
   .ficha em { display: block; font-size: 1.4rem; }
   .ficha span { color: var(--papel-2); }
 
-  .ayuda { position: absolute; left: clamp(18px, 3vw, 44px); top: clamp(18px, 4vh, 44px); margin: 0; animation: llega 1.2s 0.6s both; }
-  .ayuda::before { content: ''; position: absolute; inset: -60px -90px -70px -60px; z-index: -1; background: radial-gradient(closest-side, rgb(18 11 8 / 0.6), transparent); }
-  .ayuda div { display: grid; grid-template-columns: 5.2em 1fr; }
-  .ayuda dt { font-style: italic; }
-  .ayuda dd { margin: 0; color: var(--papel-2); }
-  .ayuda.toque { max-width: 22ch; }
+  .menu { position: absolute; left: clamp(14px, 2vw, 30px); top: clamp(14px, 2.6vh, 30px); padding: 7px 18px 8px 14px; border-radius: 14px; background: rgb(24 15 12 / 0.5); text-shadow: none; transition: background 0.3s; animation: llega 1.2s 0.6s both; }
+  .menu.abierto { background: rgb(24 15 12 / 0.8); padding-bottom: 14px; }
+  .menu p { max-width: 25ch; margin: 6px 0; color: var(--papel-2); }
+  .menu ul { list-style: none; margin: 7px 0 0; padding: 0; }
+  .menu li > *, .titulo { display: flex; align-items: baseline; gap: 12px; padding: 2.5px 0; text-align: left; }
+  .menu li button:hover, .titulo:hover { color: #fff; text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 1px; }
+  .menu li kbd { width: 4.4em; }
+  kbd { font: italic 1em/1.3 'EB Garamond', Georgia, serif; color: #ffd9a0; }
+  .libre .menu button { pointer-events: auto; }
   @keyframes llega { from { opacity: 0; } }
 
   footer { position: absolute; inset: auto 0 0; padding: 70px clamp(18px, 3vw, 44px) max(20px, env(safe-area-inset-bottom)); display: grid; grid-template-columns: 1fr minmax(280px, 25rem) 1fr; align-items: end; gap: 28px; background: linear-gradient(transparent, rgb(18 11 8 / 0.72)); opacity: 0.9; transition: opacity 0.4s; }

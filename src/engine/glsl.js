@@ -2,6 +2,7 @@
 export const COMMON = /* glsl */ `
 uniform float uTime, uWind, uFog, uMist, uCloudSh, uNight, uPix;
 uniform vec3 uCam, uPlayer, uSunDir, uSunCol, uAmbSky, uAmbSun, uAmbGround;
+uniform vec4 uStage; // xy grupo más cercano, z golpe del bombo, w alcance
 uniform vec4 uCode; // xy centro, z radio, w cantidad
 uniform vec4 uTrees[4];
 uniform sampler2D uNoise, uSky, uHeight, uField, uTint, uCodeTex;

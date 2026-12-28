@@ -13,7 +13,7 @@ const VERT = /* glsl */ `
 ${COMMON}
 attribute vec4 aPart, iA, iB; // iA: xyz, giro · iB: escala, semilla, inclinación, nacimiento
 uniform float uH, uHeadR; uniform vec2 uHead;
-varying vec3 vW, vN; varying vec2 vUv; varying vec3 vP; varying vec2 vSeed; varying float vSh;
+centroid varying vec3 vW, vN; centroid varying vec2 vUv; varying vec3 vP; varying vec2 vSeed; varying float vSh;
 void main(){
   vec3 p = position, n = normal; float seed = iB.y;
   float headK = aPart.w;
@@ -31,6 +31,7 @@ void main(){
     p = c+q;
   }
   p.y *= mix(.8,1.18,h11(seed*7.1))*gS; p.xz *= mix(.3,1.,gS);
+  p.y *= 1.+.13*uStage.z*smoothstep(uStage.w,uStage.w*.35,distance(iA.xz,uStage.xy))*(.4+h11(seed*5.3)); // cerca de un grupo, las flores también bailan
   float cr = cos(iA.w), sr = sin(iA.w);
   mat2 R = mat2(cr,sr,-sr,cr);
   p.xz = R*p.xz; n.xz = R*n.xz;
@@ -49,7 +50,7 @@ void main(){
 
 const FRAG = /* glsl */ `
 ${COMMON}
-varying vec3 vW, vN; varying vec2 vUv; varying vec3 vP; varying vec2 vSeed; varying float vSh;
+centroid varying vec3 vW, vN; centroid varying vec2 vUv; varying vec3 vP; varying vec2 vSeed; varying float vSh;
 void main(){
   vec3 N = normalize(vN); if(!gl_FrontFacing) N = -N;
   vec3 V = uCam-vW; float dist = length(V); V /= dist;
@@ -133,7 +134,7 @@ void main(){
     float hgt = (vein*.7+fine*.45)*.0011;
     vec3 dx=dFdx(vW), dy=dFdy(vW); vec3 r1=cross(dy,N), r2=cross(N,dx); float det=dot(dx,r1);
     vec3 gr = sign(det)*(dFdx(hgt)*r1+dFdy(hgt)*r2);
-    N = normalize(abs(det)*N - gr*smoothstep(3.,.8,dist));
+    if(abs(det)>1e-18) N = normalize(N - gr/abs(det)*smoothstep(3.,.8,dist));
   #endif
   // estilo macro: el pasto alrededor también tapa el cielo
   float low = mix(.32,1.,smoothstep(0.,.75,vSeed.y));

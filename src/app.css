@@ -1,5 +1,7 @@
 @import '@fontsource/eb-garamond/400.css';
 @import '@fontsource/eb-garamond/400-italic.css';
+@import '@fontsource/eb-garamond/800.css';
+@import '@fontsource/baloo-2/800.css';
 
 :root {
   --papel: #f7efe2;

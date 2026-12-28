@@ -170,7 +170,7 @@ void main(){
   vec3 N=normalize(vN),V=normalize(uCam-vW);
   float a=texture(uNoise,vec2(vUv.x*.16,vUv.y*.045)).r, b=texture(uNoise,vec2(vUv.x*.05,vUv.y*.35)).b, d=texture(uNoise,vUv*vec2(.5,.12)).b;
   float hgt=(a*.8+b*.5+d*.35)*.035; vec3 dx=dFdx(vW),dy=dFdy(vW),r1=cross(dy,N),r2=cross(N,dx); float det=dot(dx,r1);
-  N=normalize(abs(det)*N-sign(det)*(dFdx(hgt)*r1+dFdy(hgt)*r2)*.8);
+  if(abs(det)>1e-18) N=normalize(N-(dFdx(hgt)*r1+dFdy(hgt)*r2)/det*.8);
   vec3 alb=mix(S(.20,.15,.13),S(.47,.38,.33),a*.7+b*.35); alb=mix(alb,S(.34,.38,.20),smoothstep(.55,.75,texture(uNoise,vUv*.13).g)*.5);
   float sh=vSh*mapShadow(vW,.004); float nl=max(dot(N,uSunDir),0.);
   vec3 c=alb*(uSunCol*sh*nl+ambient(N)*.62)+uSunCol*sh*ggx(N,V,uSunDir,.55)*.3;

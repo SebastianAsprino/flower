@@ -6,14 +6,17 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "bailes": "node scripts/hojas.mjs"
   },
   "dependencies": {
+    "@fontsource/baloo-2": "^5.3.1",
     "@fontsource/eb-garamond": "^5.3.1",
     "three": "^0.188.0"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.4.0",
+    "sharp": "^0.35.6",
     "svelte": "^5.63.0",
     "vite": "^8.4.6"
   }

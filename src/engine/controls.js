@@ -47,7 +47,7 @@ export class Controls {
     if (!this.active) {
       // antes de entrar: la cámara pasea sola por el sendero
       const calm = matchMedia('(prefers-reduced-motion: reduce)').matches, k = calm ? 0 : time;
-      this.pos.x = -1 - 9 * (0.5 - 0.5 * Math.cos(k * 0.045));
+      this.pos.x = -4 * (0.5 - 0.5 * Math.cos(k * 0.045));
       this.pos.z = pathZ(this.pos.x) + 0.35;
       this.tyaw = Math.PI / 2 + 0.02 + Math.sin(k * 0.06) * 0.05;
       this.tpitch = 0.035;
@@ -55,8 +55,6 @@ export class Controls {
     if (this.active) {
       f = (on('KeyW', 'ArrowUp') ? 1 : 0) - (on('KeyS', 'ArrowDown') ? 1 : 0) - this.stick.y;
       s = (on('KeyD', 'ArrowRight') ? 1 : 0) - (on('KeyA', 'ArrowLeft') ? 1 : 0) + this.stick.x;
-      if (on('KeyQ')) this.look(-dt * 700, 0, 0.0019);
-      if (on('KeyE')) this.look(dt * 700, 0, 0.0019);
     }
     const crouch = this.active && on('ControlLeft', 'KeyX'), run = on('ShiftLeft', 'ShiftRight');
     if (this.fly) up = (on('Space') ? 1 : 0) - (crouch ? 1 : 0);

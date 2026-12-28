@@ -204,7 +204,7 @@ export class Sky {
     if (Math.abs(hour - this.hour) < 1e-4) return;
     this.hour = hour;
     const U = this.U, a = ((hour - 6) / 12) * Math.PI;
-    const sun = this.u.uSunReal.value.set(Math.cos(a), Math.sin(a) * 0.86, 0.30 + 0.24 * Math.sin(a)).normalize();
+    const sun = this.u.uSunReal.value.set(Math.cos(a), Math.sin(a) * 0.86, 0.44 + 0.10 * Math.sin(a)).normalize();
     // la luna cruza despacio por encima del árbol
     const mh = ((hour - 21.4 + 36) % 24) - 12;
     const maz = Math.PI + 0.24 + mh * 0.16, mel = 0.33 + mh * 0.055 - Math.abs(mh) ** 2 * 0.007;

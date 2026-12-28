@@ -1,6 +1,7 @@
 // El campo: relieve, sendero, árboles y dónde crece cada especie.
 import * as THREE from 'three';
-import { perlin, fbm, smooth, lerp, clamp } from './noise.js';
+import { perlin, fbm, smooth, lerp, clamp, mulberry } from './noise.js';
+import { SEMILLA } from '../config.js';
 
 export const TILE = 512;
 const HN = 512; // 1 m por texel
@@ -29,9 +30,66 @@ export const pathZ = (x) =>
 const T = (x, off, s, seed) => ({ x, z: pathZ(x) + off, s, seed });
 export const TREES = [T(-40, -7.5, 1.12, 3), T(74, 27, 0.9, 7), T(150, -60, 1.0, 12), T(-140, 72, 1.05, 21), T(-215, -95, 0.95, 33)];
 
+// grupos grandes junto al sendero: el primero pasando la loma del cerezo y otro cada 76 m
+export const STAGES = [-76, -152, -228, 208, 132].map((x, i) => ({ x, z: pathZ(x) + (i % 2 ? -5.5 : 5) }));
+
 const wrapD = (d) => d - TILE * Math.round(d / TILE);
 const mod = (a, n) => ((a % n) + n) % n;
 
+// Las bailarinas, regadas al azar por todo el mapa: muchas solas, otras en parejas o en grupos.
+// clip: índice en CLIPS · h: metros de alto · g: grupo al que pertenece
+export const CLIPS = [{ id: 'baile', h: 1.15 }, { id: 'giro', h: 0.8 }, { id: 'saludo', h: 0.8 }, { id: 'conejo', h: 0.72 }];
+export const { GROUPS, DANCERS } = (() => {
+  const rng = mulberry(SEMILLA), GROUPS = [], DANCERS = [];
+  const dist = (a, x, z) => Math.hypot(wrapD(a.x - x), wrapD(a.z - z));
+  const pick = () => { const r = rng(); return r < 0.56 ? 0 : r < 0.76 ? 1 : r < 0.9 ? 2 : 3; };
+  const add = (x, z, n, stage) => {
+    const g = GROUPS.length, r = 0.4 + 0.72 * Math.sqrt(n), main = stage ? 0 : pick(), t = rng() * 60, mine = [];
+    for (let i = 0, k = 0; i < n && k < 400; k++) {
+      const a = rng() * TAU, q = n > 1 ? r * Math.sqrt(rng()) : 0, px = x + Math.cos(a) * q, pz = z + Math.sin(a) * q;
+      if (Math.abs(wrapD(pz - pathZ(px))) < 1.7 || mine.some((d) => dist(d, px, pz) < 0.95)) continue;
+      const clip = rng() < 0.7 ? main : pick();
+      // casi todo el grupo va al mismo paso; alguna se pierde
+      const d = { x: px, z: pz, clip, g, h: CLIPS[clip].h * (0.9 + 0.22 * rng()), flip: rng() < 0.5 ? -1 : 1, t: rng() < 0.75 ? t : rng() * 60 };
+      mine.push(d); DANCERS.push(d); i++;
+    }
+    GROUPS.push({ x, z, n: mine.length, r, stage: !!stage });
+  };
+  for (const s of STAGES) add(s.x, s.z, 7, true);
+  for (let k = 0; k < 9000 && GROUPS.length < 620; k++) {
+    const x = (rng() - 0.5) * TILE, u = rng();
+    // la mitad cerca del sendero, por donde se camina; el resto, en cualquier parte
+    const z = u < 0.45 ? wrapD(pathZ(x) + (rng() < 0.5 ? -1 : 1) * (3 + 27 * rng())) : (rng() - 0.5) * TILE;
+    const w = rng(), n = w < 0.5 ? 1 : w < 0.74 ? 2 + Math.floor(rng() * 2) : w < 0.95 ? 4 + Math.floor(rng() * 4) : 8 + Math.floor(rng() * 5);
+    const r = 0.4 + 0.72 * Math.sqrt(n);
+    if (Math.hypot(x, z - pathZ(0)) < 24 || Math.abs(wrapD(z - pathZ(x))) < 1.4 + r * 0.8) continue;
+    if (TREES.some((t) => dist(t, x, z) < 2 + r) || GROUPS.some((g) => dist(g, x, z) < 7 + g.r + r)) continue;
+    add(x, z, n);
+  }
+  return { GROUPS, DANCERS };
+})();
+
+/** Recorre los texeles de una grilla n×n a menos de r metros de (x, z). */
+function splat(n, x, z, r, fn) {
+  const k = n / TILE, q = Math.ceil(r * k), ci = Math.round(x * k), cj = Math.round(z * k);
+  for (let j = cj - q; j <= cj + q; j++)
+    for (let i = ci - q; i <= ci + q; i++) {
+      const d = Math.hypot(i / k - x, j / k - z);
+      if (d < r) fn(mod(j, n) * n + mod(i, n), d);
+    }
+}
+
+// alrededor de cada una (0..1): pasto pisado, y un poco más allá menos flores para que no la tapen
+const trod = new Float32Array(FN * FN), bare = new Float32Array(FN * FN);
+for (const d of DANCERS) {
+  const peek = CLIPS[d.clip].id === 'saludo'; // esta se asoma entre el pasto
+  splat(FN, d.x, d.z, 3.2, (k, q) => {
+    if (!peek) trod[k] = Math.max(trod[k], smooth(1.5, 0.6, q));
+    bare[k] = Math.max(bare[k], peek ? 0 : smooth(1.5, 0.9, q), 0.96 * smooth(3.2, 2.1, q));
+  });
+}
+
+const LOMA = 4.6;
 const heightData = new Float32Array(HN * HN);
 
 function buildHeight() {
@@ -44,11 +102,15 @@ function buildHeight() {
         const dx = wrapD(x - t.x), dz = wrapD(z - t.z);
         h += 3.4 * t.s * Math.exp(-(dx * dx + dz * dz) / (2 * 21 * 21));
       }
-      const px = wrapD(x);
+      const px = wrapD(x), pz = wrapD(z);
+      // la loma que esconde el primer baile: hay que subirla para descubrirlo
+      h += LOMA * Math.exp(-((px + 41) ** 2) / (2 * 12.5 ** 2)) * smooth(-75, -32, pz) * smooth(17, 6, pz);
       const d = Math.abs(wrapD(z - pathZ(px)));
       h -= 0.13 * Math.exp(-(d * d) / 2.2);
       heightData[j * HN + i] = h;
     }
+  // cada grupo sobre una lomita, para que se vea de lejos
+  for (const g of GROUPS) splat(HN, g.x, g.z, g.r + 6, (k, d) => { heightData[k] += (g.stage ? 1.5 : g.n > 3 ? 0.85 : 0.35) * smooth(g.r + 6, 0, d); });
 }
 
 export function heightAt(x, z) {
@@ -95,7 +157,7 @@ export function densityAt(s, x, z) {
   const d = dens[s];
   const g = lerp(lerp(d[j * DN + i], d[j * DN + i1], fu), lerp(d[j1 * DN + i], d[j1 * DN + i1], fu), fv);
   const p = Math.abs(wrapD(z - pathZ(wrapD(x))));
-  return g * smooth(0.55, 1.5, p);
+  return g * smooth(0.55, 1.5, p) * (1 - bare[mod(Math.round(z * 2), FN) * FN + mod(Math.round(x * 2), FN)]);
 }
 
 function tex(data, n, type, format, mip) {
@@ -131,7 +193,7 @@ export function buildField() {
       const wob = perlin(u * 170, v * 170, 170, 41) * 0.3;
       const p = Math.abs(wrapD(z - pathZ(x))) + wob;
       const n = perlin(u * 60, v * 60, 60, 42), m = perlin(u * 18, v * 18, 18, 43);
-      const path = smooth(1.35, 0.35, p);
+      const path = Math.max(smooth(1.35, 0.35, p), 0.62 * trod[j * FN + i] * (1 + wob));
       const di = (((j >> 2) % DN) * DN) + ((i >> 2) % DN);
       let cov = 0;
       for (let s = 0; s < 6; s++) cov += dens[s][di];

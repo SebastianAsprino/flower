@@ -2,7 +2,9 @@
 import * as THREE from 'three';
 
 const VERT = 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.,1.); }';
-const pass = (frag, uniforms) => new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: 'varying vec2 vUv;\n' + frag, uniforms, depthTest: false, depthWrite: false });
+// un solo píxel NaN o infinito contaminaría todo el resplandor
+const BAD = 'varying vec2 vUv;\nbool bad(vec3 c){ return any(isnan(c)) || any(isinf(c)) || !(dot(c,c) < 1e9); }\n';
+const pass = (frag, uniforms) => new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: BAD + frag, uniforms, depthTest: false, depthWrite: false });
 const u = (value) => ({ value });
 const LEVELS = 6;
 
@@ -31,7 +33,7 @@ export class Post {
     // desenfoque de lente: primero color + círculo de confusión, luego un disco en espiral áurea
     this.pre = new THREE.WebGLRenderTarget(4, 4, hf);
     this.mPre = pass(`${LIN} uniform sampler2D uT,uD,uF; uniform float uAp;
-      void main(){ float f=exp2(texture(uF,vec2(.5)).r), z=lin(texture(uD,vUv).r); vec3 c=texture(uT,vUv).rgb; if(!(dot(c,c)<1e9)) c=vec3(0.);
+      void main(){ float f=exp2(texture(uF,vec2(.5)).r), z=lin(texture(uD,vUv).r); vec3 c=texture(uT,vUv).rgb; if(bad(c)) c=vec3(0.);
         gl_FragColor=vec4(min(c,vec3(40.)), clamp(uAp*(z-f)/(z*f),-1.,1.)); }`,
       { ...this.nf, uT: u(null), uD: u(null), uF: u(null), uAp: u(0.02) });
     this.mDof = pass(`uniform sampler2D uT; uniform vec2 uPx;
@@ -42,7 +44,7 @@ export class Post {
           float w=smoothstep(r-.14,r+.06,s); a+=vec4(q.rgb,1.)*w; m=max(m,w*s*step(q.a,c)); }
         gl_FragColor=vec4(a.rgb/a.a, m); }`, { uT: u(null), uPx: u(new THREE.Vector2()) });
     this.mDown = pass(`uniform sampler2D uT; uniform vec2 uPx; uniform float uFirst;
-      vec3 s(vec2 o){ vec3 c=texture(uT,vUv+o*uPx).rgb; if(!(dot(c,c)<1e9)) c=vec3(0.); if(uFirst>0.) c/=1.+max(c.r,max(c.g,c.b))*uFirst*.05; return c; }
+      vec3 s(vec2 o){ vec3 c=texture(uT,vUv+o*uPx).rgb; if(bad(c)) c=vec3(0.); if(uFirst>0.) c/=1.+max(c.r,max(c.g,c.b))*uFirst*.05; return c; }
       void main(){ gl_FragColor=vec4(s(vec2(0.))*.5+(s(vec2(1.))+s(vec2(-1.))+s(vec2(1.,-1.))+s(vec2(-1.,1.)))*.125,1.); }`,
       { uT: u(null), uPx: u(new THREE.Vector2()), uFirst: u(0) });
     this.mUp = pass(`uniform sampler2D uT,uB; uniform vec2 uPx; 
@@ -61,22 +63,22 @@ export class Post {
         vec3 x2=v*v,x4=x2*x2; return 15.5*x4*x2-40.14*x4*v+31.96*x4-6.868*x2*v+.4298*x2+.1191*v-.00232; }
       vec3 agxOut(vec3 v){ const mat3 B=mat3(1.19687900512017,-.0528968517574562,-.0529716355144438,-.0980208811401368,1.15190312990417,-.0980434501171241,-.0990297440797205,-.0989611768448433,1.15107367264116); return B*v; }
       void main(){
-        vec2 q=vUv-.5; vec3 c=texture(uT,vUv).rgb;
+        vec2 q=vUv-.5; vec3 c=texture(uT,vUv).rgb; bool nan0=bad(c); if(nan0) c=vec3(0.);
         // nitidez suave en lo enfocado
         vec3 b4=(texture(uT,vUv+uPx*vec2(1.,0.)).rgb+texture(uT,vUv-uPx*vec2(1.,0.)).rgb+texture(uT,vUv+uPx*vec2(0.,1.)).rgb+texture(uT,vUv-uPx*vec2(0.,1.)).rgb)*.25;
-        vec3 sh=max(c+clamp((c-b4)*.35,-c*.25,c*.25),0.);
+        vec3 sh=max(c+clamp((c-b4)*.16,-c*.12,c*.12),0.);
         c=sh; if(uDofOn>.5){ vec4 d=texture(uDof,vUv); c=mix(sh,d.rgb,smoothstep(.06,.24,d.a)); }
         vec3 bl=texture(uBloom,vUv).rgb; c=mix(c,bl,.055+.045*uNight);
         c+=texture(uRays,vUv).rgb*uRay;
         c*=uExp*(1.-dot(q,q)*.75);
-        if(!(dot(c,c)<1e12)) c=vec3(uDbg,0.,uDbg);
+        if(bad(c)) c=vec3(0.);
         c=agx(c);
         // revelado: contraste, saturación, sombras frías y luces cálidas
         float l=dot(c,vec3(.2126,.7152,.0722)); c=max(l+(c-l)*mix(1.34,1.18,uNight),0.);
         c=pow(c,vec3(1.06)); c*=mix(vec3(.985,1.,1.03),vec3(1.025,1.,.965),smoothstep(.1,.7,l));
         c=agxOut(c);
         float g=fract(sin(dot(gl_FragCoord.xy+fract(uTime)*91.,vec2(12.9898,78.233)))*43758.5453)-.5; c+=g*.018*(1.-l*.6);
-        gl_FragColor=vec4(clamp(c,0.,1.)*uFade,1.); }`,
+        gl_FragColor=vec4(clamp(c,0.,1.)*uFade,1.); if(nan0&&uDbg>0.) gl_FragColor=vec4(1.,0.,1.,1.); }`,
       { uT: u(null), uDof: u(null), uBloom: u(null), uRays: u(null), uPx: u(new THREE.Vector2()), uExp: u(1), uTime: U.uTime, uNight: U.uNight, uRay: u(0), uDofOn: u(1), uFade: u(1), uDbg: u(0) });
   }
 

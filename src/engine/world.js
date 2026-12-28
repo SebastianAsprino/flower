@@ -8,6 +8,7 @@ import { makeCodeTexture } from './codetex.js';
 import { Trees } from './trees.js';
 import { makeParticles } from './particles.js';
 import { Ambience } from './audio.js';
+import { Show } from './show.js';
 import { Post } from './post.js';
 import { Controls } from './controls.js';
 
@@ -31,7 +32,7 @@ export class World {
     const U = (this.U = {
       uTime: u(0), uWind: u(1), uFog: u(0.001), uMist: u(0), uCloudSh: u(0.7), uNight: u(0), uPix: u(0.001),
       uCam: u(V()), uPlayer: u(V(0, -99, 0)), uSunDir: u(V(0, 1, 0)), uSunCol: u(V(1, 1, 1)),
-      uAmbSky: u(V()), uAmbSun: u(V()), uAmbGround: u(V()), uCode: u(new THREE.Vector4(0, 0, 0, 0)), uCodeGain: u(1),
+      uAmbSky: u(V()), uAmbSun: u(V()), uAmbGround: u(V()), uStage: u(new THREE.Vector4(0, 9999, 0, 0)), uCode: u(new THREE.Vector4(0, 0, 0, 0)), uCodeGain: u(1),
       uTrees: u([0, 1, 2, 3].map(() => new THREE.Vector4(0, -999, 0, 1))),
       uNoise: u(buildNoiseTexture()), uSky: u(null), uHeight: u(maps.height), uField: u(maps.field), uTint: u(maps.tint),
       uCodeTex: u(makeCodeTexture()), uShadow: u(shadowTex), uShadowMat: u(new THREE.Matrix4()),
@@ -49,6 +50,7 @@ export class World {
     this.trees = new Trees(U, this.scene, this.shadowScene);
     this.terrain = makeTerrain(U, this.scene);
     makeParticles(U, this.scene);
+    this.show = new Show(U, this.scene, this.shadowScene);
     this.audio = new Ambience();
     this.post = new Post(U);
     this.controls = new Controls(this.camera, canvas);
@@ -106,6 +108,7 @@ export class World {
     U.uCam.value.copy(cam.position);
     U.uPlayer.value.copy(cam.position);
     this.trees.update(cam.position);
+    this.show.update(cam, dt, this.audio);
     this.flowers.update(cam);
     this.grass.update(cam);
     r.info.reset();
@@ -115,6 +118,7 @@ export class World {
     r.render(this.scene, cam);
     this.post.render(r, this);
     this.audio.update(this.time, U.uNight.value, this.controls.vel.length());
+    this.audio.place(cam, this.show.groups);
     const c = this.code; // la onda que convierte el campo en texto nace a tus pies
     c.r = c.on ? Math.min(140, c.r + dt * (6 + c.r * 1.1)) : Math.max(0, c.r - dt * (6 + c.r * 1.4));
     U.uCode.value.z = c.r;
