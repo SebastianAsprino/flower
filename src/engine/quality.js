@@ -8,13 +8,17 @@
 // escala: [mínima, inicial, máxima] de la resolución interna · pasto/flores: metros de alcance
 // briznas: fracción del pasto · cerca/medio/lejos: hasta dónde llega cada nivel de detalle de flor
 // bailan: a cuántos metros se ven las bailarinas · arbol: hasta dónde lleva todas sus hojas · lite: shaders cortos, sin sombras
+// foco: muestras del desenfoque de lente · sombra/cobertura: píxeles del mapa y metros a cada lado
+// tope: máximo de flores por especie en cada nivel de detalle
 export const PERFILES = [
-  { id: 'mínima', ms: 40, dpr: 1, escala: [0.28, 0.5, 0.75], pasto: 18, briznas: 0.17, flores: 32, densidad: 0.36, cerca: 0, medio: 0, lejos: 5, bailan: 60, arbol: 20, malla: 72, lite: true, msaa: 0, brillo: 4 },
-  { id: 'baja', ms: 34, dpr: 1, escala: [0.45, 0.65, 0.9], pasto: 38, briznas: 0.4, flores: 52, densidad: 0.7, cerca: 0, medio: 3, lejos: 10, bailan: 100, arbol: 40, malla: 130, lite: true, msaa: 0, brillo: 5 },
-  { id: 'media', ms: 25, dpr: 1.25, escala: [0.55, 0.7, 1], pasto: 62, briznas: 0.7, flores: 78, densidad: 0.8, cerca: 1.6, medio: 5, lejos: 14, bailan: 140, arbol: 75, malla: 180, lite: false, msaa: 2, brillo: 6 },
-  { id: 'alta', ms: 23, dpr: 1.5, escala: [0.55, 0.75, 1], pasto: 82, briznas: 1, flores: 78, densidad: 1, cerca: 2.4, medio: 7, lejos: 19, bailan: 170, arbol: 75, malla: 220, lite: false, msaa: 2, brillo: 6, foco: true },
+  { id: 'mínima', para: 'sin gráfica', ms: 40, dpr: 1, escala: [0.28, 0.5, 0.75], pasto: 18, briznas: 0.17, flores: 32, densidad: 0.36, cerca: 0, medio: 0, lejos: 5, bailan: 60, arbol: 20, malla: 72, lite: true, msaa: 0, brillo: 4 },
+  { id: 'baja', para: 'equipos modestos', ms: 34, dpr: 1, escala: [0.45, 0.65, 0.9], pasto: 38, briznas: 0.4, flores: 52, densidad: 0.7, cerca: 0, medio: 3, lejos: 10, bailan: 100, arbol: 40, malla: 130, lite: true, msaa: 0, brillo: 5 },
+  { id: 'media', para: 'celulares buenos', ms: 25, dpr: 1.25, escala: [0.55, 0.7, 1], pasto: 62, briznas: 0.7, flores: 78, densidad: 0.8, cerca: 1.6, medio: 5, lejos: 14, bailan: 140, arbol: 75, malla: 180, lite: false, msaa: 2, brillo: 6 },
+  { id: 'alta', para: 'integradas nuevas', ms: 23, dpr: 1.5, escala: [0.55, 0.75, 1], pasto: 82, briznas: 1, flores: 78, densidad: 1, cerca: 2.4, medio: 7, lejos: 19, bailan: 170, arbol: 75, malla: 220, lite: false, msaa: 2, brillo: 6, foco: 18 },
+  // para tarjetas dedicadas: se dibuja más grande que la pantalla y se reduce, con más campo, pasto y sombras
+  { id: 'ultra', para: 'gráfica dedicada', ms: 23, dpr: 2, escala: [0.6, 1, 1.4], pasto: 115, briznas: 1.6, flores: 116, densidad: 1, cerca: 4.5, medio: 13, lejos: 34, bailan: 260, arbol: 170, malla: 320, lite: false, msaa: 4, brillo: 6, foco: 44, sombra: 4096, cobertura: 27, tope: [900, 7000, 22000, 42000] },
 ];
-export const ALTA = PERFILES.length - 1;
+export const TOPE = PERFILES.length - 1;
 
 const VS = '#version 300 es\nvoid main(){ gl_Position=vec4(vec2(gl_VertexID&1,gl_VertexID>>1)*4.-1.,0.,1.); }';
 const FS = `#version 300 es
@@ -53,7 +57,7 @@ export function medir() {
 
 const leer = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
 const guardar = (k, v) => { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch { /* sin almacenamiento */ } };
-const nivelDe = (v) => (Number.isInteger(v) && v >= 0 && v <= ALTA ? v : null);
+const nivelDe = (v) => (Number.isInteger(v) && v >= 0 && v <= TOPE ? v : null);
 
 /** Decide con qué perfil arrancar. `fijo` si lo eligió la persona. */
 export function elegir() {
@@ -66,15 +70,16 @@ export function elegir() {
   const fijo = pedido >= 0 ? pedido : nivelDe(s.fijo);
   const soft = /swiftshader|llvmpipe|softpipe|basic render|software/i.test(m.gpu);
   // referencia medida: una integrada Intel de 13.ª generación da ~18 y mueve "alta"; sin GPU da 0,3
-  let nivel = soft ? 0 : m.potencia > 8 ? 3 : m.potencia > 4 ? 2 : m.potencia > 2 ? 1 : 0;
+  let nivel = soft ? 0 : m.potencia > 130 ? 4 : m.potencia > 8 ? 3 : m.potencia > 4 ? 2 : m.potencia > 2 ? 1 : 0;
   // poca memoria o pocos núcleos: el cuello de botella no es solo la GPU
   if ((navigator.deviceMemory ?? 8) <= 2 || (navigator.hardwareConcurrency ?? 8) <= 2) nivel = Math.min(nivel, 1);
   if (matchMedia('(pointer: coarse)').matches) nivel = Math.min(nivel, 2);
-  nivel = Math.min(nivel, nivelDe(s.auto) ?? ALTA);
+  nivel = Math.min(nivel, nivelDe(s.auto) ?? TOPE);
+  const recomendado = nivel;
   if (fijo !== null) nivel = fijo;
   const murio = nivelDe(leer('flower:arranque'));
   if (murio !== null) { nivel = Math.min(nivel, Math.max(0, murio - 1)); guardar('flower:calidad', { auto: nivel }); }
-  return { ...m, nivel, fijo: fijo !== null && murio === null };
+  return { ...m, nivel, recomendado: Math.min(recomendado, murio === null ? TOPE : nivel), fijo: fijo !== null && murio === null };
 }
 
 export const recordar = (nivel, fijo) => guardar('flower:calidad', fijo ? { fijo: nivel } : { auto: nivel });

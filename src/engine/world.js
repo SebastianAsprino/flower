@@ -20,11 +20,11 @@ const respiro = () => new Promise((ok) => setTimeout(ok)); // deja pintar a la p
 
 export class World {
   /** Arma el mundo por partes para no congelar la página. `paso(texto, avance)` cuenta cómo va. */
-  static async crear(canvas, { nivel, fijo }, paso) {
+  static async crear(canvas, { nivel, fijo, recomendado }, paso, alCaer) {
     const w = new World();
     arrancando(nivel);
     addEventListener('pagehide', () => arrancando(null)); // irse por las buenas no es una caída
-    w.nivel = nivel; w.fijo = fijo;
+    Object.assign(w, { nivel, fijo, recomendado, alCaer, desde: 0 });
     try {
       await w.build(canvas, paso);
     } catch (e) {
@@ -43,16 +43,12 @@ export class World {
     r.outputColorSpace = THREE.LinearSRGBColorSpace; // el post hace su propio revelado
 
     // si la GPU se cae, se avisa en vez de quedar en blanco
-    canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); if (!this.muerto) { cancelAnimationFrame(this.raf); this.muerto = true; this.alCaer?.(this.time < 90); } });
+    canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); if (!this.muerto) { cancelAnimationFrame(this.raf); this.muerto = true; this.alCaer(this.nivel, (this.time ?? 0) - this.desde < 90); } });
     paso('Levantando el terreno', 0.05);
     await respiro();
     const maps = buildField();
     paso('Mezclando el viento', 0.25);
     await respiro();
-    const shadowTex = new THREE.DepthTexture(1536, 1536, THREE.UnsignedIntType);
-    shadowTex.compareFunction = THREE.LessEqualCompare;
-    shadowTex.magFilter = shadowTex.minFilter = THREE.LinearFilter;
-    this.shadowRT = new THREE.WebGLRenderTarget(1536, 1536, { depthTexture: shadowTex });
 
     const U = (this.U = {
       uTime: u(0), uWind: u(1), uFog: u(0.001), uMist: u(0), uCloudSh: u(0.7), uNight: u(0), uPix: u(0.001),
@@ -60,14 +56,14 @@ export class World {
       uAmbSky: u(V()), uAmbSun: u(V()), uAmbGround: u(V()), uStage: u(new THREE.Vector4(0, 9999, 0, 0)), uCode: u(new THREE.Vector4(0, 0, 0, 0)), uCodeGain: u(1),
       uTrees: u([0, 1, 2, 3].map(() => new THREE.Vector4(0, -999, 0, 1))),
       uNoise: u(buildNoiseTexture()), uSky: u(null), uHeight: u(maps.height), uField: u(maps.field), uTint: u(maps.tint),
-      uCodeTex: u(makeCodeTexture(P.lite ? 1024 : 2048)), uReach: u(V(82, 78, 1)), uShadow: u(shadowTex), uShadowMat: u(new THREE.Matrix4()),
+      uCodeTex: u(makeCodeTexture(P.lite ? 1024 : 2048)), uReach: u(new THREE.Vector4()), uShadow: u(null), uShadowMat: u(new THREE.Matrix4()),
     });
 
     this.scene = new THREE.Scene();
     this.shadowScene = new THREE.Scene();
     this.scene.matrixWorldAutoUpdate = this.shadowScene.matrixWorldAutoUpdate = true;
     this.camera = new THREE.PerspectiveCamera(58, 1, 0.04, 4000);
-    this.shadowCam = new THREE.OrthographicCamera(-15, 15, 15, -15, 1, 160);
+    this.shadowCam = new THREE.OrthographicCamera();
 
     paso('Haciendo crecer las flores', 0.35);
     await respiro();
@@ -101,7 +97,7 @@ export class World {
       if (this.scale > PERFILES[this.nivel].escala[0] + 0.01) { this.scale = PERFILES[this.nivel].escala[0]; this.resize(); } else if (this.nivel) await this.setLevel(this.nivel - 1);
       else break;
     }
-    if (this.nivel < nivel) recordar(this.nivel);
+    if (this.nivel < nivel) { recordar(this.nivel); this.recomendado = this.nivel; }
   }
 
   /** Milisegundos reales por cuadro, esperando a la GPU. */
@@ -116,11 +112,26 @@ export class World {
     return Math.min(...t);
   }
 
+  shadowMap(lado, m) {
+    if (this.shadowRT?.width !== lado) {
+      this.shadowRT?.depthTexture.dispose();
+      this.shadowRT?.dispose();
+      const t = new THREE.DepthTexture(lado, lado, THREE.UnsignedIntType);
+      t.compareFunction = THREE.LessEqualCompare;
+      t.magFilter = t.minFilter = THREE.LinearFilter;
+      this.shadowRT = new THREE.WebGLRenderTarget(lado, lado, { depthTexture: t });
+      this.U.uShadow.value = t;
+    }
+    Object.assign(this.shadowCam, { left: -m, right: m, top: m, bottom: -m, near: 1, far: 160 }).updateProjectionMatrix();
+  }
+
   /** Aplica el perfil actual a todo el mundo. */
   setQuality() {
     const P = PERFILES[this.nivel];
     this.scale = P.escala[1];
-    this.U.uReach.value.set(P.pasto, P.flores, P.briznas ** -0.55);
+    const lado = P.sombra ?? 1536, m = P.cobertura ?? 15;
+    this.U.uReach.value.set(P.pasto, P.flores, P.briznas ** -0.55, m * 2 + 4);
+    this.shadowMap(lado, m);
     this.grass.setQuality(P.pasto, P.briznas);
     this.flowers.setQuality(P);
     this.show.setQuality(P);
@@ -156,6 +167,7 @@ export class World {
     this.cambiando = true; // la imagen queda quieta mientras se preparan los shaders nuevos
     const lite = this.lite;
     this.nivel = n;
+    this.desde = this.time;
     this.setQuality();
     if (lite !== this.lite || !lite) await this.warm();
     this.auto = { ms: [], wait: 1, calm: 0 };
@@ -167,7 +179,7 @@ export class World {
   pedir(n) {
     this.fijo = n !== null;
     recordar(n ?? PERFILES.length - 1, this.fijo);
-    return n === null ? undefined : this.setLevel(n);
+    return this.setLevel(n ?? this.recomendado);
   }
 
   resize() {
@@ -184,14 +196,15 @@ export class World {
   }
 
   shadows() {
+    const k = this.shadowCam.right * 0.6;
     const c = this.camera.position, d = this.U.uSunDir.value, s = this.shadowCam, f = this.camera.getWorldDirection(V());
-    const ctr = V(c.x + f.x * 9, 0, c.z + f.z * 9);
+    const ctr = V(c.x + f.x * k, 0, c.z + f.z * k);
     ctr.y = heightAt(ctr.x, ctr.z);
     s.position.copy(ctr).addScaledVector(d, 80);
     s.lookAt(ctr);
     s.updateMatrixWorld();
     // anclar a la grilla de texeles para que las sombras no tiemblen al caminar
-    const q = 30 / 1536, inv = s.matrixWorldInverse, o = V().applyMatrix4(inv);
+    const q = (2 * s.right) / this.shadowRT.width, inv = s.matrixWorldInverse, o = V().applyMatrix4(inv);
     const dx = o.x - Math.round(o.x / q) * q, dy = o.y - Math.round(o.y / q) * q;
     s.position.add(V(dx, dy, 0).applyQuaternion(s.quaternion));
     s.updateMatrixWorld();
@@ -252,11 +265,11 @@ export class World {
     if (a.wait-- > 0) return;
     if (ms > P.ms) {
       a.calm = 0; a.hold = Math.min(60, (a.hold ?? 4) * 2);
-      const puede = this.nivel && !this.fijo;
+      const puede = this.nivel && !this.fijo && ms > Math.max(36, P.ms); // perder detalle solo si baja de ~28 fps
       if (this.scale > lo + 0.01 && !(puede && ms > P.ms * 4)) { // lentísimo: directo al perfil de abajo
         this.scale = Math.max(lo, this.scale * (ms > P.ms * 2 ? 0.7 : ms > P.ms * 1.5 ? 0.82 : 0.92));
         this.resize();
-      } else if (puede) { recordar(this.nivel - 1); this.setLevel(this.nivel - 1); }
+      } else if (puede) { recordar(this.nivel - 1); this.setLevel((this.recomendado = this.nivel - 1)); }
       a.wait = 1;
     } else if (ms < P.ms * 0.77 && ++a.calm > (a.hold ?? 4)) {
       a.calm = 0; a.wait = 1;

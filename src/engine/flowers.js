@@ -182,11 +182,6 @@ export class Flowers {
     this.sp = SPECIES.map((name, s) => {
       const g = grow(s);
       const lods = g.lods.map((geo, q) => {
-        const n = MAX[q];
-        const a = new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4).setUsage(THREE.DynamicDrawUsage);
-        const b = new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4).setUsage(THREE.DynamicDrawUsage);
-        geo.setAttribute('iA', a);
-        geo.setAttribute('iB', b);
         geo.instanceCount = 0;
         const mat = new THREE.ShaderMaterial({
           vertexShader: VERT,
@@ -208,7 +203,7 @@ export class Flowers {
           sm.frustumCulled = false;
           shadowScene.add(sm);
         }
-        return { geo, a, b, n: 0, mesh, sm };
+        return { geo, n: 0, mesh, sm }; // los atributos por flor los pone setQuality
       });
       return { ...g, name, lods };
     });
@@ -224,6 +219,14 @@ export class Flowers {
   }
 
   setQuality(p) {
+    const tope = p.tope ?? MAX;
+    if (tope !== this.tope) {
+      this.tope = tope;
+      for (const sp of this.sp) sp.lods.forEach((l, q) => {
+        l.geo.dispose(); // suelta los buffers viejos de la GPU
+        for (const [k, name] of [['a', 'iA'], ['b', 'iB']]) l.geo.setAttribute(name, (l[k] = new THREE.InstancedBufferAttribute(new Float32Array(tope[q] * 4), 4).setUsage(THREE.DynamicDrawUsage)));
+      });
+    }
     this.radius = p.flores; this.density = p.densidad;
     this.near = p.cerca; this.mid = p.medio; this.far = p.lejos;
     this.dirty = true;
@@ -266,7 +269,7 @@ export class Flowers {
 
   push(sp, q, d, i) {
     const l = sp.lods[q];
-    if (l.n >= MAX[q]) return;
+    if (l.n >= this.tope[q]) { if (q < 3) this.push(sp, q + 1, d, i); return; } // sin lugar: va con menos detalle
     const o = l.n++ * 4;
     const A = l.a.array, B = l.b.array;
     A[o] = d[i]; A[o + 1] = d[i + 1]; A[o + 2] = d[i + 2]; A[o + 3] = d[i + 3];
@@ -312,7 +315,7 @@ export class Flowers {
     this.planted.forEach((L, s) => {
       for (let i = 0; i < L.length; i += 8) {
         const e = Math.hypot(L[i] - p.x, L[i + 1] - p.y, L[i + 2] - p.z);
-        if (e < 90) this.push(this.sp[s], e < this.near ? 0 : e < this.mid ? 1 : e < this.far ? 2 : 3, L, i);
+        if (e < R) this.push(this.sp[s], e < this.near ? 0 : e < this.mid ? 1 : e < this.far ? 2 : 3, L, i);
       }
     });
     for (const sp of this.sp)

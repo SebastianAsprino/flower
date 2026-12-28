@@ -41,10 +41,11 @@ export class Post {
     this.mDof = pass(`uniform sampler2D uT; uniform vec2 uPx;
       void main(){ vec4 q0=texture(uT,vUv); float c=q0.a, R=13.; vec4 a=vec4(q0.rgb,1.); float m=abs(c);
         float n=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))*6.283;
-        for(int i=1;i<18;i++){ float r=sqrt(float(i)/18.), t=float(i)*2.39996+n;
+        for(int i=1;i<N;i++){ float r=sqrt(float(i)/float(N)), t=float(i)*2.39996+n;
           vec4 q=texture(uT,vUv+vec2(cos(t),sin(t))*r*R*uPx); float s=q.a>c?min(abs(q.a),abs(c)*1.6):abs(q.a);
           float w=smoothstep(r-.14,r+.06,s); a+=vec4(q.rgb,1.)*w; m=max(m,w*s*step(q.a,c)); }
         gl_FragColor=vec4(a.rgb/a.a, m); }`, { uT: u(null), uPx: u(new THREE.Vector2()) });
+    this.mDof.defines = { N: 18 };
     this.mDown = pass(`uniform sampler2D uT; uniform vec2 uPx; uniform float uFirst;
       vec3 s(vec2 o){ vec3 c=texture(uT,vUv+o*uPx).rgb; if(bad(c)) c=vec3(0.); if(uFirst>0.) c/=1.+max(c.r,max(c.g,c.b))*uFirst*.05; return c; }
       void main(){ gl_FragColor=vec4(s(vec2(0.))*.5+(s(vec2(1.))+s(vec2(-1.))+s(vec2(1.,-1.))+s(vec2(-1.,1.)))*.125,1.); }`,
@@ -86,6 +87,7 @@ export class Post {
 
   setQuality({ msaa, foco, lite, brillo }) {
     this.dofOn = !!foco;
+    if (foco && foco !== this.mDof.defines.N) { this.mDof.defines = { N: foco }; this.mDof.needsUpdate = true; }
     this.raysOn = !lite;
     this.levels = brillo;
     if (this.main.samples !== msaa) { this.main.dispose(); this.main.samples = msaa; }

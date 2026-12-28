@@ -95,6 +95,7 @@ void main(){
 
 export class Show {
   constructor(U, scene, shadowScene, { bailan, lite }) {
+    this.shade = 28;
     this.far = bailan; // más lejos que esto no se dibujan
     this.small = lite;
     this.U = U;
@@ -167,8 +168,9 @@ export class Show {
     }).catch((e) => console.warn('No pude cargar las bailarinas', e));
   }
 
-  setQuality({ bailan, lite }) {
+  setQuality({ bailan, lite, cobertura = 15 }) {
     this.far = bailan;
+    this.shade = cobertura + 13;
     if (lite !== this.small) { this.small = lite; this.dress(); }
   }
 
@@ -179,7 +181,7 @@ export class Show {
       const X = near(d.x, p.x) - p.x, Z = near(d.z, p.z) - p.z, q = Math.hypot(X, Z);
       if (q > this.far) continue;
       d.X = X + p.x; d.Z = Z + p.z; d.d = q;
-      if (q < 28) near2.push(d);
+      if (q < this.shade) near2.push(d);
       if (q < 6 || X * look.x + Z * look.z > 0) list.push(d);
     }
     list.sort((a, b) => b.d - a.d);

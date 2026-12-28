@@ -50,7 +50,7 @@ void main(){
   float under = mix(mix(.42,1.,f.b), .82, far);
   N = normalize(N + vec3(n1.r-.5,0.,n1.b-.5)*mix(.5,.35,far) + vec3(n4.r-.5,0.,n4.b-.5)*.7*nr);
   float sh = cloudShade(w)*treeShade(vW);
-  if(dist<34.) sh *= mapShadow(vW,.0012);
+  if(dist<uReach.w) sh *= mapShadow(vW,.0012);
   float nl = dot(N,uSunDir), vl=max(dot(-V,uSunDir),0.);
   // a lo lejos las briznas verticales atrapan luz rasante que el suelo plano no tendría
   float dif = mix(max(nl,0.), max(0.,(nl+.45)/1.45), far);

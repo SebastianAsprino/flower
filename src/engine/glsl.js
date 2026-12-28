@@ -4,7 +4,7 @@ uniform float uTime, uWind, uFog, uMist, uCloudSh, uNight, uPix;
 uniform vec3 uCam, uPlayer, uSunDir, uSunCol, uAmbSky, uAmbSun, uAmbGround;
 uniform vec4 uStage; // xy grupo más cercano, z golpe del bombo, w alcance
 uniform vec4 uCode; // xy centro, z radio, w cantidad
-uniform vec3 uReach; // alcance del pasto, de las flores y grosor de brizna según el perfil
+uniform vec4 uReach; // según el perfil: alcance del pasto, de las flores, grosor de brizna y alcance de sombras
 uniform vec4 uTrees[4];
 uniform sampler2D uNoise, uSky, uHeight, uField, uTint, uCodeTex;
 uniform highp sampler2DShadow uShadow;
@@ -74,7 +74,7 @@ float mapShadow(vec3 p, float bias){
   vec2 e = abs(q.xy-.5);
   float k = smoothstep(.5,.42,max(e.x,e.y));
   if(k<=0.||q.z>1.) return 1.;
-  float s = 0.; const float o = .75/1536.;
+  float s = 0.; float o = .75/float(textureSize(uShadow,0).x);
   s += textureLod(uShadow, vec3(q.xy+vec2(-o,-o),q.z-bias),0.);
   s += textureLod(uShadow, vec3(q.xy+vec2( o,-o),q.z-bias),0.);
   s += textureLod(uShadow, vec3(q.xy+vec2(-o, o),q.z-bias),0.);

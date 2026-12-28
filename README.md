@@ -20,7 +20,7 @@ npm run build    # sitio estático en dist/
 | T | siguiente hora: amanecer, mediodía, atardecer, noche |
 | C | modo código: las flores se vuelven texto de su propio código fuente |
 | F | volar (Espacio sube, Ctrl baja) |
-| K | calidad: automática, mínima, baja, media o alta |
+| K | panel de calidad: automática, mínima, baja, media, alta o ultra (K avanza, 1–6 elige) |
 | Q | menú con todas las acciones |
 | M / H | sonido / ocultar la interfaz |
 
@@ -32,12 +32,12 @@ Al abrir se mide la GPU (~0,1 s), se elige un perfil y se cronometran cuadros re
 el campo. Mientras se juega, baja la resolución y luego el perfil si no alcanza. Si la pestaña o la
 GPU se caen, la siguiente visita empieza un perfil más abajo.
 
-| | mínima | baja | media | alta |
-| --- | --- | --- | --- | --- |
-| Pensada para | Celeron, sin GPU, 2–4 GB | integradas viejas, celulares modestos | celulares buenos, integradas | integradas nuevas, dedicadas |
-| Triángulos | ~150 mil | ~0,5 M | ~1,4 M | ~2,7 M |
-| Memoria de texturas | ~60 MB | ~60 MB | ~195 MB | ~195 MB |
-| Sombras, rayos de sol | no | no | sí | sí, y enfoque de lente |
+| | mínima | baja | media | alta | ultra |
+| --- | --- | --- | --- | --- | --- |
+| Pensada para | Celeron, sin GPU, 2–4 GB | integradas viejas, celulares modestos | celulares buenos, integradas | integradas nuevas | gráficas dedicadas |
+| Triángulos | ~150 mil | ~0,5 M | ~1,4 M | ~2,7 M | ~8 M |
+| Memoria de texturas | ~60 MB | ~60 MB | ~195 MB | ~195 MB | ~250 MB |
+| Sombras, rayos de sol | no | no | sí | sí, y enfoque de lente | mapa 4096 y casi el doble de alcance |
 
 Los números están en `src/engine/quality.js`. Para probar uno: `?calidad=minima` en la dirección.
 Requisito único: un navegador con WebGL 2.

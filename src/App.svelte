@@ -1,7 +1,7 @@
 <script>
   import { onMount } from 'svelte';
   import { World } from './engine/world.js';
-  import { ALTA, PERFILES, elegir, recordar } from './engine/quality.js';
+  import { PERFILES, elegir, recordar } from './engine/quality.js';
   import { SPECIES, LATIN } from './engine/field.js';
   import { TITULO, DEDICATORIA } from './config.js';
 
@@ -17,7 +17,8 @@
   let hora = $state(17.66), especie = $state(1), vista = $state(null), sembradas = $state(0);
   let codigo = $state(false), vuelo = $state(false), sonido = $state(true), capturado = $state(false), oculto = $state(false), ayuda = $state(true);
   let palanca = $state(null);
-  let paso = $state('Preparando el campo'), avance = $state(0), nivel = $state(0), fijo = $state(false), caida = $state(false);
+  let paso = $state('Preparando el campo'), avance = $state(0), nivel = $state(0), fijo = $state(false), sugerido = $state(0), caida = $state(false);
+  let panel = $state(false), marca = $state(0), cambiando = $state(false), plazo;
   const tactil = matchMedia('(pointer: coarse)').matches;
   const reloj = $derived(`${String(Math.floor(hora) % 24).padStart(2, '0')}:${String(Math.floor((hora % 1) * 60)).padStart(2, '0')}`);
 
@@ -29,7 +30,7 @@
       try {
         const q = elegir();
         if (!q) throw new Error('sin WebGL 2');
-        w = await World.crear(canvas, q, (texto, k) => { paso = texto; avance = k; });
+        w = await World.crear(canvas, q, (texto, k) => { paso = texto; avance = k; }, caer);
       } catch (e) {
         console.error(e);
         if (!caida) fallo = 'Tu navegador no pudo iniciar WebGL 2. Activá la aceleración por hardware y recargá la página.';
@@ -37,9 +38,8 @@
       }
       if (fuera) return w.dispose();
       world = w;
-      ({ nivel, fijo } = w);
-      w.alCambiar = (n) => (nivel = n);
-      w.alCaer = (pronto) => { caida = true; if (w.audio.on) w.audio.toggle(false); if (pronto) recordar(Math.max(0, w.nivel - 1)); document.exitPointerLock?.(); };
+      ({ nivel, fijo, recomendado: sugerido } = w);
+      w.alCambiar = (n) => { nivel = n; sugerido = w.recomendado; if (panel && !cambiando) marca = fijo ? n + 1 : 0; };
       if (import.meta.env.DEV) window.__w = world;
       sembradas = world.plantedCount;
       world.start();
@@ -52,9 +52,16 @@
     }, 30);
     const lock = () => (capturado = document.pointerLockElement === canvas);
     document.addEventListener('pointerlockchange', lock);
-    return () => { fuera = true; clearTimeout(id); clearInterval(timer); document.removeEventListener('pointerlockchange', lock); world?.dispose(); };
+    return () => { fuera = true; clearTimeout(id); clearTimeout(plazo); clearInterval(timer); document.removeEventListener('pointerlockchange', lock); world?.dispose(); };
   });
 
+  function caer(n, pronto) {
+    caida = true;
+    panel = false;
+    if (world?.audio.on) world.audio.toggle(false);
+    if (pronto) recordar(Math.max(0, n - 1));
+    document.exitPointerLock?.();
+  }
   function capturar() {
     if (!tactil) canvas.requestPointerLock?.()?.catch?.(() => {});
   }
@@ -85,12 +92,35 @@
   };
   const sonar = () => { sonido = !sonido; world.audio.toggle(sonido); };
 
-  // automática -> mínima -> … -> alta -> automática
+  // panel de calidad (tecla K). Con el mouse capturado no hay clic: K avanza y se aplica al soltar
+  const OPCIONES = ['automática', ...PERFILES.map((p) => p.id)];
+  const cerrarEn = (ms) => { clearTimeout(plazo); plazo = setTimeout(() => (panel = false), ms); };
   function calidad() {
-    if (world.cambiando) return;
-    const n = !fijo ? 0 : nivel === ALTA ? null : nivel + 1;
-    fijo = n !== null;
-    world.pedir(n);
+    if (cambiando) return;
+    if (!panel) {
+      panel = true;
+      if (tactil) ayuda = false; // en pantallas chicas se taparían
+      marca = fijo ? nivel + 1 : 0;
+      cerrarEn(5000);
+    } else elegirCalidad((marca + 1) % OPCIONES.length, 900);
+  }
+  function elegirCalidad(i, espera = 0) {
+    if (cambiando) return;
+    marca = i;
+    clearTimeout(plazo);
+    plazo = setTimeout(aplicarCalidad, espera);
+  }
+  async function aplicarCalidad() {
+    if (world.cambiando) return void (plazo = setTimeout(aplicarCalidad, 300)); // el ajuste automático está a medias
+    const n = marca ? marca - 1 : null;
+    if (n !== (fijo ? nivel : null)) {
+      cambiando = true;
+      await new Promise((ok) => setTimeout(ok, 40)); // que se pinte el aviso antes del trabajo pesado
+      try { await world.pedir(n); } finally { cambiando = false; }
+      fijo = n !== null;
+      nivel = world.nivel;
+    }
+    cerrarEn(1800);
   }
 
   // menú de acciones (tecla Q): sirve de ayuda y también de botonera
@@ -99,7 +129,7 @@
     ['clic', `sembrar ${SPECIES[especie]}`, sembrar], ['1–6', 'elegir otra flor', () => (especie = (especie + 1) % 6)],
     ['T', 'cambiar la hora', siguienteHora], ['C', codigo ? 'salir del código' : 'ver el código', verCodigo],
     ['F', vuelo ? 'aterrizar' : 'volar (Espacio sube)', volar], ['M', sonido ? 'silenciar' : 'activar el sonido', sonar],
-    ['K', `calidad ${PERFILES[nivel].id}${fijo ? '' : ' (automática)'}`, calidad], ['H', 'ocultar la interfaz', () => (oculto = true)], ['Esc', 'soltar el mouse'],
+    ['K', `calidad: ${PERFILES[nivel].id}${fijo ? '' : ' (automática)'}`, calidad], ['H', 'ocultar la interfaz', () => (oculto = true)], ['Esc', 'soltar el mouse'],
   ]);
 
   function menu() {
@@ -111,7 +141,9 @@
   function tecla(e) {
     if (!dentro || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
     const k = e.key.toLowerCase();
-    if (k >= '1' && k <= '6') especie = +k - 1;
+    if (panel && k === 'escape') panel = false;
+    else if (panel && k >= '1' && k <= String(OPCIONES.length)) elegirCalidad(+k - 1);
+    else if (k >= '1' && k <= '6') especie = +k - 1;
     else if (k === 't') siguienteHora();
     else if (k === 'c') verCodigo();
     else if (k === 'f') volar();
@@ -219,6 +251,25 @@
       </div>
     </footer>
   </div>
+  {#if panel}
+    <section class="calidades" aria-label="Calidad de imagen" aria-busy={cambiando}>
+      <div class="opciones" role="radiogroup" aria-label="Calidad">
+        {#each OPCIONES as o, i}
+          <button role="radio" aria-checked={marca === i} class:activa={marca === i} disabled={cambiando} onclick={() => elegirCalidad(i)}>
+            {#if !tactil}<kbd>{i + 1}</kbd>{/if}
+            <strong>{o}</strong>
+            <small>{i ? PERFILES[i - 1].para : fijo ? `sería ${PERFILES[sugerido].id}` : `ahora ${PERFILES[nivel].id}`}</small>
+          </button>
+        {/each}
+      </div>
+      <p role="status">
+        {#if cambiando}Cambiando a {OPCIONES[marca]}…
+        {:else if marca - 1 > sugerido}Más de lo recomendado para este equipo: puede ir lenta.
+        {:else if tactil}Tocá una para cambiarla.
+        {:else}<kbd>K</kbd> pasa a la siguiente, o elegí con <kbd>1–{OPCIONES.length}</kbd>{/if}
+      </p>
+    </section>
+  {/if}
   {#if palanca}
     <div class="palanca" style:left="{palanca.x}px" style:top="{palanca.y}px"><i style:transform="translate({palanca.dx * 34}px, {palanca.dy * 34}px)"></i></div>
   {/if}
@@ -258,6 +309,18 @@
   .libre .menu button { pointer-events: auto; }
   @keyframes llega { from { opacity: 0; } }
 
+  .calidades { position: fixed; left: 50%; top: 50%; translate: -50% -50%; width: min(54rem, calc(100vw - 28px)); padding: 14px 14px 12px; border-radius: 16px; background: rgb(24 15 12 / 0.86); text-align: center; animation: llega 0.18s both; }
+  .opciones { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+  .opciones button { position: relative; display: grid; gap: 1px; justify-items: center; align-content: center; min-height: 84px; padding: 10px 6px; border-radius: 10px; transition: background 0.15s, color 0.15s; }
+  .opciones button:hover:not(:disabled) { background: rgb(247 239 226 / 0.12); }
+  .opciones button.activa { background: var(--papel); color: #2a1a14; }
+  .opciones button:disabled { cursor: progress; }
+  .opciones strong { font-weight: 400; font-size: 1.3rem; }
+  .opciones small { font-size: 0.9rem; line-height: 1.15; color: var(--papel-2); }
+  .opciones .activa :is(small, kbd) { color: #6b4a34; }
+  .opciones kbd { font-size: 0.95rem; line-height: 1; }
+  .calidades p { margin: 11px 0 0; color: var(--papel-2); }
+
   footer { position: absolute; inset: auto 0 0; padding: 70px clamp(18px, 3vw, 44px) max(20px, env(safe-area-inset-bottom)); display: grid; grid-template-columns: 1fr minmax(280px, 25rem) 1fr; align-items: end; gap: 28px; background: linear-gradient(transparent, rgb(18 11 8 / 0.72)); opacity: 0.9; transition: opacity 0.4s; }
   .libre footer { opacity: 1; }
   .libre footer :is(button, input) { pointer-events: auto; }
@@ -278,6 +341,7 @@
   .palanca i { position: absolute; inset: 32px; border-radius: 50%; background: var(--papel-2); }
 
   @media (max-width: 860px) {
+    .opciones { grid-template-columns: repeat(3, 1fr); }
     footer { grid-template-columns: 1fr; gap: 8px; padding-top: 50px; }
     .dia { order: -1; }
     .semillas, .modos { justify-content: center; }

@@ -44,7 +44,7 @@ void main(){
   vN = normalize(mix(bn, g.yzw, mix(.35,.85,smoothstep(4.,40.,dist))));
   vW = p;
   float sh = cloudShade(w)*treeShade(p);
-  if(dist<26.) sh *= mapShadow1(p+vec3(0.,.02,0.), .0016);
+  if(dist<uReach.w*.77) sh *= mapShadow1(p+vec3(0.,.02,0.), .0016);
   vL = uSunCol*sh;
   vA = ambient(vN);
   float hue = textureLod(uNoise, w/37., 0.).g;
@@ -84,14 +84,21 @@ void main(){
 }`;
 
 export class Grass {
-  constructor(U, scene, perM2 = 200) {
+  constructor(U, scene) {
+    this.scene = scene;
+    this.mat = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, uniforms: U, side: THREE.DoubleSide });
+    this.frustum = new THREE.Frustum();
+    this.m = new THREE.Matrix4();
+    this.lods = [];
+  }
+
+  build(perM2) {
+    const { scene, mat } = this;
+    for (const l of this.lods) { scene.remove(l.mesh); l.geo.dispose(); }
+    this.perM2 = perM2;
     const n = Math.round(perM2 * CELL * CELL);
     const rng = mulberry(77);
     const seeds = Array.from({ length: n }, () => [rng() * CELL, rng() * CELL, rng(), rng()]);
-    const mat = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, uniforms: U, side: THREE.DoubleSide });
-    this.frustum = new THREE.Frustum();
-    this.m = new THREE.Matrix4();
-    this.radius = 82;
     this.lods = RINGS.map(({ d, seg }) => {
       const count = Math.min(n, Math.ceil(n * KEEP(d) * 1.14));
       const pos = [], b = [], idx = [];
@@ -112,7 +119,7 @@ export class Grass {
       geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
       geo.setAttribute('aB', new THREE.Float32BufferAttribute(b, 4));
       geo.setIndex(idx);
-      const ic = new THREE.InstancedBufferAttribute(new Float32Array(1600 * 3), 3).setUsage(THREE.DynamicDrawUsage);
+      const ic = new THREE.InstancedBufferAttribute(new Float32Array(2800 * 3), 3).setUsage(THREE.DynamicDrawUsage);
       geo.setAttribute('iC', ic);
       geo.instanceCount = 0;
       const mesh = new THREE.Mesh(geo, mat);
@@ -122,9 +129,12 @@ export class Grass {
     });
   }
 
-  /** Alcance en metros y fracción de briznas que se dibujan. */
+  /** Alcance en metros y briznas que se dibujan (1 = 200 por m²; más de 1 rehace las mallas). */
   setQuality(radius, frac) {
     this.radius = radius;
+    const perM2 = 200 * Math.max(1, frac);
+    if (perM2 !== this.perM2) this.build(perM2);
+    frac = Math.min(1, frac);
     for (const l of this.lods) l.geo.setDrawRange(0, Math.round(l.blades * frac) * l.per);
   }
 
