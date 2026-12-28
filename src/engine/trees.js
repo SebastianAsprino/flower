@@ -187,6 +187,7 @@ export class Trees {
     const woodM = new THREE.ShaderMaterial({ vertexShader: VERT(false), fragmentShader: WOOD, uniforms: uni });
     const shLeaf = new THREE.ShaderMaterial({ vertexShader: VERT(true), fragmentShader: 'varying vec2 vUv; uniform sampler2D uB; void main(){ if(texture(uB,vUv).a<.5) discard; gl_FragColor=vec4(1.); }', uniforms: uni, side: THREE.DoubleSide });
     const shWood = new THREE.ShaderMaterial({ vertexShader: VERT(false), fragmentShader: 'void main(){ gl_FragColor=vec4(1.); }', uniforms: uni });
+    this.near = 75;
     this.items = [];
     for (const t of TREES) {
       const g = growTree(t.seed), s = t.s * 1.12;
@@ -205,8 +206,8 @@ export class Trees {
       const x = i.t.x + kx * TILE, z = i.t.z + kz * TILE, y = heightAt(x, z), d = Math.hypot(x - p.x, z - p.z);
       for (const m of [i.wood, i.near, i.far, ...i.sh]) m.position.set(x, y, z);
       i.wood.visible = d < 230;
-      i.near.visible = d < 75;
-      i.far.visible = d >= 75 && d < 480;
+      i.near.visible = d < this.near;
+      i.far.visible = d >= this.near && d < 480;
       i.sh[0].visible = i.sh[1].visible = d < 40;
       near.push([d, x + i.g.c.x * i.s, y + i.g.c.y * i.s, z + i.g.c.z * i.s, i.g.rad * i.s * 0.92]);
     }

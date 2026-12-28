@@ -4,6 +4,7 @@ uniform float uTime, uWind, uFog, uMist, uCloudSh, uNight, uPix;
 uniform vec3 uCam, uPlayer, uSunDir, uSunCol, uAmbSky, uAmbSun, uAmbGround;
 uniform vec4 uStage; // xy grupo más cercano, z golpe del bombo, w alcance
 uniform vec4 uCode; // xy centro, z radio, w cantidad
+uniform vec3 uReach; // alcance del pasto, de las flores y grosor de brizna según el perfil
 uniform vec4 uTrees[4];
 uniform sampler2D uNoise, uSky, uHeight, uField, uTint, uCodeTex;
 uniform highp sampler2DShadow uShadow;
@@ -52,7 +53,11 @@ float cloudShade(vec2 p){
 }
 float treeShade(vec3 p){
   float s = 1.;
+  #ifdef LITE
+  for(int i=0;i<1;i++){ // el más cercano
+  #else
   for(int i=0;i<4;i++){
+  #endif
     vec3 c = uTrees[i].xyz-p; float r = uTrees[i].w;
     float t = dot(c,uSunDir); if(t<0.) continue;
     float d = length(c-uSunDir*t);
@@ -60,6 +65,10 @@ float treeShade(vec3 p){
   }
   return s;
 }
+#ifdef LITE
+float mapShadow(vec3 p, float bias){ return 1.; }
+float mapShadow1(vec3 p, float bias){ return 1.; }
+#else
 float mapShadow(vec3 p, float bias){
   vec3 q = (uShadowMat*vec4(p,1.)).xyz;
   vec2 e = abs(q.xy-.5);
@@ -78,6 +87,7 @@ float mapShadow1(vec3 p, float bias){
   if(k<=0.||q.z>1.) return 1.;
   return mix(1., textureLod(uShadow, vec3(q.xy,q.z-bias),0.), k);
 }
+#endif
 vec3 ambient(vec3 n){
   return mix(uAmbGround,uAmbSky,n.y*.5+.5) + uAmbSun*max(0.,dot(n,normalize(vec3(uSunDir.x,.25,uSunDir.z))));
 }
@@ -89,10 +99,12 @@ float ggx(vec3 N, vec3 V, vec3 L, float r){
 
 // modo código: las superficies se vuelven texto de su propio código fuente
 float codeAmt(vec3 wp){
+  if(uCode.w<=0.) return 0.;
   float d = distance(wp.xz,uCode.xy) + (textureLod(uNoise,wp.xz/9.,0.).r-.5)*3.;
   return uCode.w*smoothstep(uCode.z, uCode.z-1.2, d);
 }
 float codeEdge(vec3 wp){
+  if(uCode.w<=0.) return 0.;
   float d = distance(wp.xz,uCode.xy) + (textureLod(uNoise,wp.xz/9.,0.).r-.5)*3.;
   return exp(-abs(d-uCode.z)*2.2)*step(.01,uCode.z)*step(uCode.z,130.);
 }

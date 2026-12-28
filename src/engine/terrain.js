@@ -29,8 +29,10 @@ void main(){
   vec4 f = texture(uField, w/TILE), ti = texture(uTint, (w+1.)/TILE);
   vec4 n1 = texture(uNoise, w/2.3), n2 = texture(uNoise, w/37.), n3 = texture(uNoise, w/11.);
   // a distancia, otra escala rotada: rompe la repetición
+  #ifndef LITE
   vec2 wr = mat2(.8,.6,-.6,.8)*w; n1 = mix(n1, texture(uNoise, wr/8.7), smoothstep(20.,45.,dist)*.5); n1 = mix(n1, texture(uNoise, wr/61.), smoothstep(70.,160.,dist)*.8);
-  float far = smoothstep(18.,75.,dist);
+  #endif
+  float far = smoothstep(uReach.x*.22,uReach.x*.92,dist);
   // cerca: tierra y hojarasca; lejos: el color promedio de pasto y flores
   vec3 soil = mix(S(.30,.22,.15), S(.54,.43,.30), n1.r*.7+n1.b*.4)*(.7+.5*n3.r);
   soil = mix(soil, S(.55,.47,.32), smoothstep(.62,.8,n1.b)*.4);
@@ -63,8 +65,8 @@ void main(){
   gl_FragColor = vec4(applyFog(c,vW),1.);
 }`;
 
-export function makeTerrain(U, scene) {
-  const n = 220, pos = [], idx = [];
+export function terrainMesh(n) {
+  const pos = [], idx = [];
   for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) pos.push((i / n) * 2 - 1, 0, (j / n) * 2 - 1);
   for (let j = 0; j < n; j++)
     for (let i = 0; i < n; i++) {
@@ -74,6 +76,11 @@ export function makeTerrain(U, scene) {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setIndex(idx);
+  return g;
+}
+
+export function makeTerrain(U, scene, n) {
+  const g = terrainMesh(n);
   const m = new THREE.Mesh(g, new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, uniforms: U }));
   m.frustumCulled = false;
   m.renderOrder = 5; // casi todo queda tapado por pasto

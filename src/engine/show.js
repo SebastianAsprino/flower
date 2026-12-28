@@ -6,8 +6,7 @@ import { mulberry } from './noise.js';
 import HOJAS from '../baile/hojas.json';
 import { MENSAJE, CARTELES, PULSO } from '../config.js';
 
-const SHEETS = import.meta.glob('../baile/*.webp', { eager: true, query: '?url', import: 'default' });
-const FAR = 170; // más lejos que esto no se dibujan
+const SHEETS = import.meta.glob('../baile/**/*.webp', { eager: true, query: '?url', import: 'default' });
 
 const max0 = (v) => Math.max(0, v | 0);
 const near = (v, c) => v + TILE * Math.round((c - v) / TILE);
@@ -95,7 +94,9 @@ void main(){
 }`;
 
 export class Show {
-  constructor(U, scene, shadowScene) {
+  constructor(U, scene, shadowScene, { bailan, lite }) {
+    this.far = bailan; // más lejos que esto no se dibujan
+    this.small = lite;
     this.U = U;
     this.scene = scene;
     this.shadowScene = shadowScene;
@@ -109,16 +110,16 @@ export class Show {
     scene.add(this.message);
     // las letras necesitan la tipografía cargada
     const F = '800 200px "Baloo 2"';
-    const letras = document.fonts.load(F, 'aprende ñó¿').catch(() => {}).then(() => {
+    // (con mala conexión no se espera más de 4 s: salen con otra letra)
+    this.ready = Promise.race([document.fonts.load(F, 'aprende ñó¿').catch(() => {}), new Promise((ok) => setTimeout(ok, 4000))]).then(() => {
       this.letters(F);
       // siempre del lado contrario al grupo, para no taparlo
       for (const s of STAGES) for (const m of CARTELES) this.sign(s, m, s.z > pathZ(s.x) ? -1 : 1);
     });
-    this.ready = Promise.all([letras, this.sheets]);
   }
 
   crowd() {
-    const n = DANCERS.length, load = new THREE.TextureLoader();
+    const n = DANCERS.length;
     // cada animación: su hoja, su tabla tiempo -> cuadro (en pasos de 10 ms) y su velocidad,
     // ajustada apenas para que la vuelta entera calce con la canción
     this.clips = CLIPS.map(({ id }) => {
@@ -127,13 +128,6 @@ export class Show {
       for (let i = 0, f = 0; i < lut.length; i++) { while (fines[f] <= i * 10) f++; lut[i] = f; }
       return { grid, alto, lut, loop: Math.max(1, Math.round(end / 1000 / beat)) * beat };
     });
-    const tex = [];
-    this.sheets = Promise.all(CLIPS.map(({ id }, i) => load.loadAsync(SHEETS[`../baile/${id}.webp`]).then((t) => {
-      t.premultiplyAlpha = true;
-      t.anisotropy = 4;
-      t.needsUpdate = true;
-      tex[i] = t;
-    }))).then(() => { this.uD.uT.value = tex; mesh.visible = sm.visible = true; }, (e) => console.warn('No pude cargar las bailarinas', e));
     this.crew = DANCERS.map((d) => {
       const c = this.clips[d.clip], y = heightAt(d.x, d.z);
       return { ...d, c, y: y - (CLIPS[d.clip].id === 'saludo' ? 0.06 : 0.035), size: d.h / c.alto, d: 0, X: 0, Z: 0 };
@@ -154,6 +148,28 @@ export class Show {
     this.crowdMeshes = [mesh, sm];
     this.scene.add(mesh);
     this.shadowScene.add(sm);
+    this.dress(); // aparecen cuando terminan de bajar
+  }
+
+  /** Baja las hojas de cuadros: a media resolución ocupan la cuarta parte de la memoria. */
+  dress() {
+    const load = new THREE.TextureLoader(), small = this.small, old = this.uD.uT.value;
+    return Promise.all(CLIPS.map(({ id }) => load.loadAsync(SHEETS[`../baile/${small ? 'chicas/' : ''}${id}.webp`]).then((t) => {
+      t.premultiplyAlpha = true;
+      t.anisotropy = 4;
+      t.needsUpdate = true;
+      return t;
+    }))).then((tex) => {
+      if (small !== this.small) return tex.forEach((t) => t.dispose()); // cambió de perfil mientras bajaban
+      this.uD.uT.value = tex;
+      old.forEach((t) => t.dispose());
+      for (const m of this.crowdMeshes) m.visible = true;
+    }).catch((e) => console.warn('No pude cargar las bailarinas', e));
+  }
+
+  setQuality({ bailan, lite }) {
+    this.far = bailan;
+    if (lite !== this.small) { this.small = lite; this.dress(); }
   }
 
   /** Llena los planos visibles, de lejos a cerca, con el cuadro que toca. */
@@ -161,7 +177,7 @@ export class Show {
     const list = [], near2 = [];
     for (const d of this.crew) {
       const X = near(d.x, p.x) - p.x, Z = near(d.z, p.z) - p.z, q = Math.hypot(X, Z);
-      if (q > FAR) continue;
+      if (q > this.far) continue;
       d.X = X + p.x; d.Z = Z + p.z; d.d = q;
       if (q < 28) near2.push(d);
       if (q < 6 || X * look.x + Z * look.z > 0) list.push(d);
@@ -172,7 +188,7 @@ export class Show {
       L.forEach((d, i) => {
         const { lut, loop } = d.c, t = ((this.clock + d.t) / loop) % 1;
         A.array.set([d.X, d.y, d.Z, d.size], i * 4);
-        B.array.set([lut[Math.floor(t * lut.length)], d.clip, d.flip, Math.min(1, (FAR - d.d) / 25, Math.max(0, d.d - 0.35) * 2.5)], i * 4);
+        B.array.set([lut[Math.floor(t * lut.length)], d.clip, d.flip, Math.min(1, (this.far - d.d) / (this.far * 0.15), Math.max(0, d.d - 0.35) * 2.5)], i * 4);
       });
       for (const k of [A, B]) { k.clearUpdateRanges(); k.addUpdateRange(0, L.length * 4); k.needsUpdate = true; }
       g.instanceCount = L.length;

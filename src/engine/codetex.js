@@ -2,12 +2,13 @@
 import * as THREE from 'three';
 import source from './botany.js?raw';
 
-export function makeCodeTexture() {
-  const N = 2048, rows = 64, cols = 128, c = document.createElement('canvas');
+export function makeCodeTexture(N = 2048) {
+  const rows = 64, cols = 128, c = document.createElement('canvas');
   c.width = c.height = N;
   const g = c.getContext('2d');
   g.fillStyle = '#000';
   g.fillRect(0, 0, N, N);
+  g.scale(N / 2048, N / 2048);
   g.fillStyle = '#fff';
   g.font = '700 27px ui-monospace, "JetBrains Mono", "DejaVu Sans Mono", monospace';
   g.textBaseline = 'middle';

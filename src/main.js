@@ -2,4 +2,6 @@ import { mount } from 'svelte';
 import App from './App.svelte';
 import './app.css';
 
-export default mount(App, { target: document.getElementById('app') });
+const target = document.getElementById('app');
+target.textContent = ''; // quita el aviso de carga que viene en index.html
+export default mount(App, { target });

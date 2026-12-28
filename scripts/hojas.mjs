@@ -1,10 +1,11 @@
 // npm run bailes: convierte cada animación de assets/bailes/ en una hoja de cuadros en src/baile/.
-import { readdir, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, writeFile } from 'node:fs/promises';
 import { parse } from 'node:path';
 import sharp from 'sharp';
 
 const SRC = 'assets/bailes', OUT = 'src/baile', MAX = 3072, CELL = 384;
 const index = {};
+await mkdir(`${OUT}/chicas`, { recursive: true }); // a media resolución, para los perfiles bajos
 
 for (const file of (await readdir(SRC)).sort()) {
   const { name, ext } = parse(file);
@@ -30,8 +31,11 @@ for (const file of (await readdir(SRC)).sort()) {
     layers.push({ input, left: (p % grid) * cell + ((cell - cw) >> 1), top: (Math.floor(p / grid) + 1) * cell - 4 - ch });
   }
   const side = grid * cell;
-  const info = await sharp({ create: { width: side, height: side, channels: 4, background: '#0000' } })
-    .composite(layers).webp({ quality: 86, alphaQuality: 90, effort: 5 }).toFile(`${OUT}/${name}.webp`);
+  const sheet = await sharp({ create: { width: side, height: side, channels: 4, background: '#0000' } })
+    .composite(layers).png({ compressionLevel: 1 }).toBuffer();
+  const save = (s, to) => s.webp({ quality: 86, alphaQuality: 90, effort: 5 }).toFile(to);
+  const info = await save(sharp(sheet), `${OUT}/${name}.webp`);
+  await save(sharp(sheet).resize(side >> 1), `${OUT}/chicas/${name}.webp`);
   let t = 0;
   index[name] = { grid, alto: +(ch / cell).toFixed(4), fines: Array.from({ length: pages }, (_, i) => (t += delay[i] || 100)) };
   console.log(`${name}: ${pages} cuadros, hoja de ${side} px, ${(info.size / 1024).toFixed(0)} KB, ${(t / 1000).toFixed(1)} s`);

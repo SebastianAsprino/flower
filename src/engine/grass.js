@@ -21,7 +21,8 @@ void main(){
   float dist = length(vec3(w.x,g.x,w.y)-uCam);
   float keep = 1./(1.+pow(dist/7.,1.65));
   float alive = smoothstep(0.,.10, keep*1.12-aB.y);
-  if(alive<=0. || dist>86.){ gl_Position = vec4(2.,2.,2.,1.); return; }
+  alive *= smoothstep(uReach.x*1.04,uReach.x*.8,dist);
+  if(alive<=0.){ gl_Position = vec4(2.,2.,2.,1.); return; }
   vec4 f = textureLod(uField, w/TILE, 0.);
   float s = fract(h21(w*13.7)+aB.z), s2 = aB.w;
   float spike = step(.982,s2)*step(.3,f.r); // gramíneas con espiga
@@ -35,7 +36,7 @@ void main(){
   vec3 p = vec3(w.x+off.x, g.x-.015+max(y,.002), w.y+off.y);
   vec3 V = normalize(uCam-p);
   vec2 side = normalize(mix(vec2(-dir.y,dir.x), vec2(-V.z,V.x)*sign(dot(vec2(-V.z,V.x),vec2(-dir.y,dir.x))+1e-4), .45));
-  float wd0 = mix(.0062,.0105,aB.z)/pow(keep,.66);
+  float wd0 = mix(.0062,.0105,aB.z)*uReach.z/pow(keep,.66);
   wd0 = max(wd0, dist*uPix*2.1);
   float prof = mix(pow(1.-t,.65)*(.75+.5*t), .32+1.5*smoothstep(.70,.82,t)*smoothstep(1.,.88,t), spike);
   p.xz += side*aB.x*wd0*prof*.5;
@@ -117,8 +118,14 @@ export class Grass {
       const mesh = new THREE.Mesh(geo, mat);
       mesh.frustumCulled = false;
       scene.add(mesh);
-      return { geo, ic, d };
+      return { geo, ic, d, mesh, blades: count, per: idx.length / count };
     });
+  }
+
+  /** Alcance en metros y fracción de briznas que se dibujan. */
+  setQuality(radius, frac) {
+    this.radius = radius;
+    for (const l of this.lods) l.geo.setDrawRange(0, Math.round(l.blades * frac) * l.per);
   }
 
   update(camera) {
@@ -143,6 +150,7 @@ export class Grass {
     for (const [, q, cx, cz] of vis) this.lods[q].ic.array.set([cx * CELL, cz * CELL, hash2(cx, cz, 5)], n[q]++ * 3);
     this.lods.forEach((l, q) => {
       l.geo.instanceCount = n[q];
+      l.mesh.visible = n[q] > 0;
       l.ic.clearUpdateRanges();
       l.ic.addUpdateRange(0, n[q] * 3);
       l.ic.needsUpdate = true;

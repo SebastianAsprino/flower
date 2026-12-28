@@ -26,18 +26,33 @@ export const smooth = (a, b, x) => {
   return t * t * (3 - 2 * t);
 };
 
+// gradientes ya calculados de cada rejilla (período, semilla): la mayor parte del tiempo de carga
+const grids = new Map();
+let lastKey = -1, last = null;
+function gradients(per, seed) {
+  const key = seed * 4096 + per;
+  if (key === lastKey) return last;
+  let t = grids.get(key);
+  if (!t) {
+    t = new Float64Array(per * per * 2);
+    for (let y = 0, k = 0; y < per; y++)
+      for (let x = 0; x < per; x++) { const a = hash2(x, y, seed) * Math.PI * 2; t[k++] = Math.cos(a); t[k++] = Math.sin(a); }
+    grids.set(key, t);
+  }
+  lastKey = key;
+  return (last = t);
+}
+
 /** Perlin 2D con período entero `per`. Devuelve ~[-1, 1]. */
 export function perlin(x, y, per, seed = 0) {
   const xi = Math.floor(x), yi = Math.floor(y);
   const xf = x - xi, yf = y - yi;
-  const g = (ix, iy, dx, dy) => {
-    const a = hash2(mod(ix, per), mod(iy, per), seed) * Math.PI * 2;
-    return Math.cos(a) * dx + Math.sin(a) * dy;
-  };
+  const G = gradients(per, seed), x0 = mod(xi, per), y0 = mod(yi, per) * per, x1 = x0 + 1 === per ? 0 : x0 + 1, y1 = y0 + per === per * per ? 0 : y0 + per;
+  const g = (k, dx, dy) => G[k * 2] * dx + G[k * 2 + 1] * dy;
   const u = fade(xf), v = fade(yf);
   return 1.5 * lerp(
-    lerp(g(xi, yi, xf, yf), g(xi + 1, yi, xf - 1, yf), u),
-    lerp(g(xi, yi + 1, xf, yf - 1), g(xi + 1, yi + 1, xf - 1, yf - 1), u),
+    lerp(g(y0 + x0, xf, yf), g(y0 + x1, xf - 1, yf), u),
+    lerp(g(y1 + x0, xf, yf - 1), g(y1 + x1, xf - 1, yf - 1), u),
     v,
   );
 }

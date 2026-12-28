@@ -1,6 +1,7 @@
 <script>
   import { onMount } from 'svelte';
   import { World } from './engine/world.js';
+  import { ALTA, PERFILES, elegir, recordar } from './engine/quality.js';
   import { SPECIES, LATIN } from './engine/field.js';
   import { TITULO, DEDICATORIA } from './config.js';
 
@@ -16,20 +17,29 @@
   let hora = $state(17.66), especie = $state(1), vista = $state(null), sembradas = $state(0);
   let codigo = $state(false), vuelo = $state(false), sonido = $state(true), capturado = $state(false), oculto = $state(false), ayuda = $state(true);
   let palanca = $state(null);
+  let paso = $state('Preparando el campo'), avance = $state(0), nivel = $state(0), fijo = $state(false), caida = $state(false);
   const tactil = matchMedia('(pointer: coarse)').matches;
   const reloj = $derived(`${String(Math.floor(hora) % 24).padStart(2, '0')}:${String(Math.floor((hora % 1) * 60)).padStart(2, '0')}`);
 
   onMount(() => {
-    let timer;
-    // un respiro para que el fondo pinte antes de levantar el mundo
-    const id = setTimeout(() => {
+    let timer, fuera = false;
+    // un respiro para que la portada pinte antes de levantar el mundo
+    const id = setTimeout(async () => {
+      let w;
       try {
-        world = new World(canvas);
+        const q = elegir();
+        if (!q) throw new Error('sin WebGL 2');
+        w = await World.crear(canvas, q, (texto, k) => { paso = texto; avance = k; });
       } catch (e) {
         console.error(e);
-        fallo = 'Tu navegador no pudo iniciar WebGL 2. Activá la aceleración por hardware y recargá la página.';
+        if (!caida) fallo = 'Tu navegador no pudo iniciar WebGL 2. Activá la aceleración por hardware y recargá la página.';
         return;
       }
+      if (fuera) return w.dispose();
+      world = w;
+      ({ nivel, fijo } = w);
+      w.alCambiar = (n) => (nivel = n);
+      w.alCaer = (pronto) => { caida = true; if (w.audio.on) w.audio.toggle(false); if (pronto) recordar(Math.max(0, w.nivel - 1)); document.exitPointerLock?.(); };
       if (import.meta.env.DEV) window.__w = world;
       sembradas = world.plantedCount;
       world.start();
@@ -42,7 +52,7 @@
     }, 30);
     const lock = () => (capturado = document.pointerLockElement === canvas);
     document.addEventListener('pointerlockchange', lock);
-    return () => { clearTimeout(id); clearInterval(timer); document.removeEventListener('pointerlockchange', lock); world?.dispose(); };
+    return () => { fuera = true; clearTimeout(id); clearInterval(timer); document.removeEventListener('pointerlockchange', lock); world?.dispose(); };
   });
 
   function capturar() {
@@ -75,13 +85,21 @@
   };
   const sonar = () => { sonido = !sonido; world.audio.toggle(sonido); };
 
+  // automática -> mínima -> … -> alta -> automática
+  function calidad() {
+    if (world.cambiando) return;
+    const n = !fijo ? 0 : nivel === ALTA ? null : nivel + 1;
+    fijo = n !== null;
+    world.pedir(n);
+  }
+
   // menú de acciones (tecla Q): sirve de ayuda y también de botonera
   const ACCIONES = $derived([
     ['W A S D', 'caminar'], ['Shift', 'correr'], ['Ctrl', vuelo ? 'bajar' : 'agacharse'],
     ['clic', `sembrar ${SPECIES[especie]}`, sembrar], ['1–6', 'elegir otra flor', () => (especie = (especie + 1) % 6)],
     ['T', 'cambiar la hora', siguienteHora], ['C', codigo ? 'salir del código' : 'ver el código', verCodigo],
     ['F', vuelo ? 'aterrizar' : 'volar (Espacio sube)', volar], ['M', sonido ? 'silenciar' : 'activar el sonido', sonar],
-    ['H', 'ocultar la interfaz', () => (oculto = true)], ['Esc', 'soltar el mouse'],
+    ['K', `calidad ${PERFILES[nivel].id}${fijo ? '' : ' (automática)'}`, calidad], ['H', 'ocultar la interfaz', () => (oculto = true)], ['Esc', 'soltar el mouse'],
   ]);
 
   function menu() {
@@ -98,6 +116,7 @@
     else if (k === 'c') verCodigo();
     else if (k === 'f') volar();
     else if (k === 'm') sonar();
+    else if (k === 'k') calidad();
     else if (k === 'h') oculto = !oculto;
     else if (k === 'q' || k === '?') menu();
   }
@@ -138,13 +157,18 @@
 
 <div class="velo" class:abierto={listo && !fallo}></div>
 
-{#if fallo}
+{#if caida}
+  <div class="fallo" role="alert">
+    <p>La tarjeta gráfica se quedó sin aire y cerró el campo.</p>
+    <button class="entrar" onclick={() => location.reload()}>Volver a abrirlo</button>
+  </div>
+{:else if fallo}
   <p class="fallo" role="alert">{fallo}</p>
 {:else if !dentro}
-  <main class="portada" class:listo>
+  <main class="portada">
     <h1>{TITULO}</h1>
     {#if DEDICATORIA}<p class="dedicatoria">{DEDICATORIA}</p>{/if}
-    <button class="entrar" onclick={entrar} disabled={!listo}>Entrar al campo</button>
+    <button class="entrar" onclick={entrar} disabled={!listo} style:--avance={listo ? 1 : avance} aria-live="polite">{listo ? 'Entrar al campo' : `${paso}…`}</button>
   </main>
 {:else}
   <div class="hud" class:oculto class:libre={!capturado}>
@@ -206,12 +230,12 @@
   .velo.abierto { opacity: 0; }
   .fallo { position: fixed; inset: 0; margin: auto; width: min(30ch, 86vw); height: fit-content; text-align: center; font-size: 1.25rem; }
 
-  .portada { position: fixed; left: clamp(22px, 6vw, 96px); bottom: clamp(30px, 9vh, 96px); width: min(25rem, calc(100vw - 44px)); text-shadow: var(--sombra); opacity: 0; transition: opacity 1.8s 0.7s ease; }
-  .portada.listo { opacity: 1; }
+  .portada { position: fixed; left: clamp(22px, 6vw, 96px); bottom: clamp(30px, 9vh, 96px); width: min(25rem, calc(100vw - 44px)); text-shadow: var(--sombra); }
   h1 { margin: 0 0 0.36em 0.06em; font-weight: 400; font-style: italic; font-size: clamp(5rem, 15vw, 10.5rem); line-height: 0.78; letter-spacing: -0.035em; }
   .dedicatoria { margin: 1.1rem 0 1.5rem; font: italic 1.3rem/1.32 'EB Garamond', Georgia, serif; text-wrap: balance; }
   .entrar { font-size: 1.3rem; padding: 0.42em 1.15em 0.5em; border-radius: 2em; background: var(--papel); color: #2a1a14; text-shadow: none; transition: background 0.2s, transform 0.2s; }
-  .entrar:hover { background: #fff; }
+  .entrar:disabled { cursor: progress; color: var(--papel); background: linear-gradient(90deg, rgb(247 239 226 / 0.3) calc(var(--avance) * 100%), rgb(247 239 226 / 0.12) 0); }
+  .entrar:not(:disabled):hover { background: #fff; }
   .entrar:active { transform: scale(0.97); }
 
   .hud { position: fixed; inset: 0; pointer-events: none; text-shadow: var(--sombra); transition: opacity 0.5s; }

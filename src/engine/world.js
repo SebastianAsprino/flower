@@ -3,7 +3,7 @@ import { SPECIES, buildField, buildNoiseTexture, heightAt, pathZ } from './field
 import { Sky } from './sky.js';
 import { Flowers } from './flowers.js';
 import { Grass } from './grass.js';
-import { makeTerrain } from './terrain.js';
+import { makeTerrain, terrainMesh } from './terrain.js';
 import { makeCodeTexture } from './codetex.js';
 import { Trees } from './trees.js';
 import { makeParticles } from './particles.js';
@@ -11,19 +11,44 @@ import { Ambience } from './audio.js';
 import { Show } from './show.js';
 import { Post } from './post.js';
 import { Controls } from './controls.js';
+import { PERFILES, arrancando, recordar } from './quality.js';
 
 const u = (value) => ({ value });
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 
+const respiro = () => new Promise((ok) => setTimeout(ok)); // deja pintar a la página entre pasos
+
 export class World {
-  constructor(canvas) {
+  /** Arma el mundo por partes para no congelar la página. `paso(texto, avance)` cuenta cómo va. */
+  static async crear(canvas, { nivel, fijo }, paso) {
+    const w = new World();
+    arrancando(nivel);
+    addEventListener('pagehide', () => arrancando(null)); // irse por las buenas no es una caída
+    w.nivel = nivel; w.fijo = fijo;
+    try {
+      await w.build(canvas, paso);
+    } catch (e) {
+      w.dispose();
+      throw e;
+    }
+    return w;
+  }
+
+  async build(canvas, paso) {
+    const nivel = this.nivel, P = PERFILES[nivel];
     const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', depth: false, stencil: false }));
     r.autoClear = false;
     r.info.autoReset = false;
     r.toneMapping = THREE.NoToneMapping;
     r.outputColorSpace = THREE.LinearSRGBColorSpace; // el post hace su propio revelado
 
+    // si la GPU se cae, se avisa en vez de quedar en blanco
+    canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); if (!this.muerto) { cancelAnimationFrame(this.raf); this.muerto = true; this.alCaer?.(this.time < 90); } });
+    paso('Levantando el terreno', 0.05);
+    await respiro();
     const maps = buildField();
+    paso('Mezclando el viento', 0.25);
+    await respiro();
     const shadowTex = new THREE.DepthTexture(1536, 1536, THREE.UnsignedIntType);
     shadowTex.compareFunction = THREE.LessEqualCompare;
     shadowTex.magFilter = shadowTex.minFilter = THREE.LinearFilter;
@@ -35,7 +60,7 @@ export class World {
       uAmbSky: u(V()), uAmbSun: u(V()), uAmbGround: u(V()), uStage: u(new THREE.Vector4(0, 9999, 0, 0)), uCode: u(new THREE.Vector4(0, 0, 0, 0)), uCodeGain: u(1),
       uTrees: u([0, 1, 2, 3].map(() => new THREE.Vector4(0, -999, 0, 1))),
       uNoise: u(buildNoiseTexture()), uSky: u(null), uHeight: u(maps.height), uField: u(maps.field), uTint: u(maps.tint),
-      uCodeTex: u(makeCodeTexture()), uShadow: u(shadowTex), uShadowMat: u(new THREE.Matrix4()),
+      uCodeTex: u(makeCodeTexture(P.lite ? 1024 : 2048)), uReach: u(V(82, 78, 1)), uShadow: u(shadowTex), uShadowMat: u(new THREE.Matrix4()),
     });
 
     this.scene = new THREE.Scene();
@@ -44,30 +69,111 @@ export class World {
     this.camera = new THREE.PerspectiveCamera(58, 1, 0.04, 4000);
     this.shadowCam = new THREE.OrthographicCamera(-15, 15, 15, -15, 1, 160);
 
+    paso('Haciendo crecer las flores', 0.35);
+    await respiro();
     this.sky = new Sky(U, this.scene);
     this.grass = new Grass(U, this.scene);
     this.flowers = new Flowers(U, this.scene, this.shadowScene);
+    await respiro();
     this.trees = new Trees(U, this.scene, this.shadowScene);
-    this.terrain = makeTerrain(U, this.scene);
+    this.terrain = makeTerrain(U, this.scene, P.malla);
     makeParticles(U, this.scene);
-    this.show = new Show(U, this.scene, this.shadowScene);
+    this.show = new Show(U, this.scene, this.shadowScene, P);
     this.audio = new Ambience();
     this.post = new Post(U);
     this.controls = new Controls(this.camera, canvas);
     this.hour = this.hourTarget = 17.66;
-    this.scale = 0.75;
     this.time = 0;
-    this.auto = { t: 0, n: 0, wait: 3, calm: 0, tier: 0 };
+    this.auto = { ms: [], wait: 1, calm: 0 };
     this.code = { on: false, r: 0 };
     this.restore();
-    this.resize();
+    await this.show.ready; // los carteles también reciben el perfil
+    this.setQuality();
     this.onresize = () => this.resize();
     addEventListener('resize', this.onresize);
+    await this.warm((k) => paso('Preparando la luz', 0.45 + 0.45 * k));
+    paso('Midiendo tu equipo', 0.93);
+    // cuadros de verdad, con el tiempo de la GPU incluido: si no alcanza, baja antes de abrir
+    for (this.frame(0.016); !this.fijo; ) {
+      await respiro();
+      const ms = this.clock();
+      if (ms < PERFILES[this.nivel].ms * 1.7) break;
+      if (this.scale > PERFILES[this.nivel].escala[0] + 0.01) { this.scale = PERFILES[this.nivel].escala[0]; this.resize(); } else if (this.nivel) await this.setLevel(this.nivel - 1);
+      else break;
+    }
+    if (this.nivel < nivel) recordar(this.nivel);
+  }
+
+  /** Milisegundos reales por cuadro, esperando a la GPU. */
+  clock() {
+    const gl = this.renderer.getContext(), px = new Uint8Array(4), t = [];
+    for (let i = 0; i < 4 && (i < 2 || t[i - 1] < 400); i++) {
+      const a = performance.now();
+      this.frame(0.016);
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      t.push(performance.now() - a);
+    }
+    return Math.min(...t);
+  }
+
+  /** Aplica el perfil actual a todo el mundo. */
+  setQuality() {
+    const P = PERFILES[this.nivel];
+    this.scale = P.escala[1];
+    this.U.uReach.value.set(P.pasto, P.flores, P.briznas ** -0.55);
+    this.grass.setQuality(P.pasto, P.briznas);
+    this.flowers.setQuality(P);
+    this.show.setQuality(P);
+    this.trees.near = P.arbol;
+    this.post.setQuality(P);
+    if (this.malla !== P.malla) {
+      if (this.malla) { this.terrain.geometry.dispose(); this.terrain.geometry = terrainMesh(P.malla); }
+      this.malla = P.malla;
+    }
+    if (this.lite !== P.lite) {
+      this.lite = P.lite;
+      this.scene.traverse(({ material: m }) => {
+        if (!m) return;
+        for (const q of [m].flat()) { q.defines = { ...q.defines, LITE: 1 }; if (!P.lite) delete q.defines.LITE; q.needsUpdate = true; }
+      });
+    }
+    this.resize();
+  }
+
+  /** Compila los shaders en paralelo, sin congelar la página. */
+  async warm(avance) {
+    const r = this.renderer, jobs = [], cam = this.camera;
+    const add = (o, c, s, rt) => { r.setRenderTarget(rt); jobs.push(r.compileAsync(o, c, s)); };
+    for (const m of [...this.scene.children]) if (!m.userData.off) add(m, cam, this.scene, this.post.main);
+    if (!this.lite) for (const m of this.shadowScene.children) add(m, this.shadowCam, this.shadowScene, this.shadowRT);
+    for (const [mat, rt] of this.post.used) { this.post.quad.material = mat; add(this.post.quad, this.post.cam, this.post.quad, rt); }
+    let n = 0;
+    await Promise.all(jobs.map((j) => j.then(() => avance?.(++n / jobs.length))));
+  }
+
+  async setLevel(n) {
+    if (n === this.nivel || this.cambiando) return;
+    this.cambiando = true; // la imagen queda quieta mientras se preparan los shaders nuevos
+    const lite = this.lite;
+    this.nivel = n;
+    this.setQuality();
+    if (lite !== this.lite || !lite) await this.warm();
+    this.auto = { ms: [], wait: 1, calm: 0 };
+    this.cambiando = false;
+    this.alCambiar?.(n);
+  }
+
+  /** Elección de la persona: un perfil fijo, o null para volver a automático. */
+  pedir(n) {
+    this.fijo = n !== null;
+    recordar(n ?? PERFILES.length - 1, this.fijo);
+    return n === null ? undefined : this.setLevel(n);
   }
 
   resize() {
-    const w = innerWidth, h = innerHeight, dpr = Math.min(devicePixelRatio, 1.5);
-    this.renderer.setPixelRatio(dpr);
+    const w = innerWidth, h = innerHeight, dpr = Math.min(devicePixelRatio, PERFILES[this.nivel].dpr);
+    // en los perfiles livianos el lienzo es chico y lo agranda el navegador, que sale gratis
+    this.renderer.setPixelRatio(this.lite ? dpr * this.scale : dpr);
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.fov = w < h ? 72 : 58;
@@ -112,7 +218,7 @@ export class World {
     this.flowers.update(cam);
     this.grass.update(cam);
     r.info.reset();
-    this.shadows();
+    if (!this.lite) this.shadows();
     r.setRenderTarget(this.post.main);
     r.clear();
     r.render(this.scene, cam);
@@ -132,37 +238,31 @@ export class World {
     return c.on;
   }
 
-  /** Ajusta la resolución interna para sostener la fluidez en cualquier GPU. */
+  /** Ajusta la resolución interna y, si no basta, el perfil, para sostener la fluidez. */
   adapt(dt) {
-    const a = this.auto;
-    if (dt > 0.25 || document.hidden) return;
-    a.t += dt; a.n++;
-    if (a.n < 40) return;
-    const ms = (a.t / a.n) * 1000;
-    a.t = a.n = 0;
+    const a = this.auto, P = PERFILES[this.nivel], [lo, , hi] = P.escala;
+    if (document.hidden || this.oculta) { this.oculta = document.hidden; a.ms.length = 0; return; }
+    a.ms.push(dt * 1000);
+    a.sum = (a.sum ?? 0) + dt;
+    // en una máquina muy lenta 40 cuadros son una eternidad: con 4 lentos ya se sabe
+    if (a.ms.length < 40 && !(a.sum > 1.5 && a.ms.length >= 4)) return;
+    const ms = a.ms.sort((x, y) => x - y)[a.ms.length >> 1]; // la mediana ignora tirones sueltos
+    a.ms = []; a.sum = 0;
+    if (!a.sano && this.time > 4) { a.sano = true; arrancando(null); }
     if (a.wait-- > 0) return;
-    if (ms > 23) {
+    if (ms > P.ms) {
       a.calm = 0; a.hold = Math.min(60, (a.hold ?? 4) * 2);
-      if (this.scale > 0.56) this.scale = Math.max(0.55, this.scale * (ms > 34 ? 0.82 : 0.92));
-      else if (a.tier < 2) {
-        a.tier++;
-        this.setTier();
-      } else return;
+      const puede = this.nivel && !this.fijo;
+      if (this.scale > lo + 0.01 && !(puede && ms > P.ms * 4)) { // lentísimo: directo al perfil de abajo
+        this.scale = Math.max(lo, this.scale * (ms > P.ms * 2 ? 0.7 : ms > P.ms * 1.5 ? 0.82 : 0.92));
+        this.resize();
+      } else if (puede) { recordar(this.nivel - 1); this.setLevel(this.nivel - 1); }
       a.wait = 1;
-      this.resize();
-    } else if (ms < 17.6 && (this.scale < 1 || a.tier) && ++a.calm > (a.hold ?? 4)) {
+    } else if (ms < P.ms * 0.77 && ++a.calm > (a.hold ?? 4)) {
       a.calm = 0; a.wait = 1;
-      if (a.tier && this.scale >= 0.68) { a.tier--; this.setTier(); } else this.scale = Math.min(1, this.scale + 0.07);
-      this.resize();
+      if (this.scale < hi) { this.scale = Math.min(hi, this.scale + 0.07); this.resize(); }
+      else if (!this.fijo) recordar(Math.min(PERFILES.length - 1, this.nivel + 1)); // sobra: la próxima visita prueba uno más
     }
-  }
-
-  setTier() {
-    const t = this.auto.tier;
-    this.flowers.density = t ? 0.75 : 1;
-    this.grass.radius = t ? 62 : 82;
-    this.post.dofOn = t < 2;
-    this.flowers.dirty = true;
   }
 
   /** Siembra una mata donde estás mirando. */
@@ -216,17 +316,20 @@ export class World {
     let last = performance.now();
     const loop = (t) => {
       this.raf = requestAnimationFrame(loop);
-      this.adapt((t - last) / 1000);
-      this.frame((t - last) / 1000);
+      const dt = (t - last) / 1000;
       last = t;
+      if (this.cambiando) return;
+      this.adapt(dt);
+      this.frame(dt);
     };
     this.raf = requestAnimationFrame(loop);
   }
 
   dispose() {
     cancelAnimationFrame(this.raf);
+    this.muerto = true;
     removeEventListener('resize', this.onresize);
-    this.controls.dispose();
-    this.renderer.dispose();
+    this.controls?.dispose();
+    this.renderer?.dispose();
   }
 }

@@ -42,6 +42,7 @@ void main(){
   float h2 = h*h*(1.3-.3*h);
   p.xz += bend*h2; p.y -= dot(bend,bend)*h2*.55/(uH*iB.x);
   n = normalize(n + vec3(bend.x,0.,bend.y)*h*.5*n.y - vec3(0.,dot(bend,n.xz)*h*.8,0.));
+  p *= smoothstep(uReach.y*1.04,uReach.y*.84,distance(iA.xz,uCam.xz));
   vec3 w = iA.xyz+p;
   vW = w; vN = n; vUv = uv; vP = aPart.xyz; vSeed = vec2(seed, h);
   vSh = cloudShade(iA.xz)*treeShade(w);
@@ -197,16 +198,17 @@ export class Flowers {
         const mesh = new THREE.Mesh(geo, mat);
         mesh.frustumCulled = false;
         scene.add(mesh);
+        let sm = null;
         if (q < 2) {
           const dm = new THREE.ShaderMaterial({
             vertexShader: VERT, fragmentShader: 'void main(){ gl_FragColor = vec4(1.); }',
             uniforms: mat.uniforms, defines: mat.defines, side: THREE.DoubleSide,
           });
-          const sm = new THREE.Mesh(geo, dm);
+          sm = new THREE.Mesh(geo, dm);
           sm.frustumCulled = false;
           shadowScene.add(sm);
         }
-        return { geo, a, b, n: 0 };
+        return { geo, a, b, n: 0, mesh, sm };
       });
       return { ...g, name, lods };
     });
@@ -219,6 +221,14 @@ export class Flowers {
     this.near = 2.4;
     this.mid = 7;
     this.far = 19;
+  }
+
+  setQuality(p) {
+    this.radius = p.flores; this.density = p.densidad;
+    this.near = p.cerca; this.mid = p.medio; this.far = p.lejos;
+    this.dirty = true;
+    // los niveles de detalle que este perfil nunca usa no se compilan
+    for (const sp of this.sp) sp.lods.forEach((l, q) => { l.mesh.userData.off = (q === 0 && !p.cerca) || (q === 1 && !p.medio); });
   }
 
   cell(cx, cz) {
@@ -290,7 +300,7 @@ export class Flowers {
     cc.sort((a, b) => a[0] - b[0]);
     for (const [d, cx, cz] of cc) {
       const c = this.cell(cx, cz);
-      const keep = Math.min(1, 1.15 - Math.max(0, d - 26) / 75) * this.density;
+      const keep = Math.min(1, 1.15 - Math.max(0, d - R / 3) / (R * 0.96)) * this.density;
       for (let s = 0; s < 6; s++) {
         const L = c.lists[s], sp = this.sp[s], n = Math.floor((L.length / 8) * keep) * 8;
         for (let i = 0; i < n; i += 8) {
@@ -308,6 +318,8 @@ export class Flowers {
     for (const sp of this.sp)
       for (const q of sp.lods) {
         q.geo.instanceCount = q.n;
+        q.mesh.visible = q.n > 0;
+        if (q.sm) q.sm.visible = q.n > 0;
         for (const at of [q.a, q.b]) {
           at.clearUpdateRanges();
           at.addUpdateRange(0, q.n * 4);

@@ -20,10 +20,27 @@ npm run build    # sitio estático en dist/
 | T | siguiente hora: amanecer, mediodía, atardecer, noche |
 | C | modo código: las flores se vuelven texto de su propio código fuente |
 | F | volar (Espacio sube, Ctrl baja) |
+| K | calidad: automática, mínima, baja, media o alta |
 | Q | menú con todas las acciones |
 | M / H | sonido / ocultar la interfaz |
 
 En el teléfono: mitad izquierda camina, mitad derecha mira, un toque siembra.
+
+## Calidad según la máquina
+
+Al abrir se mide la GPU (~0,1 s), se elige un perfil y se cronometran cuadros reales antes de mostrar
+el campo. Mientras se juega, baja la resolución y luego el perfil si no alcanza. Si la pestaña o la
+GPU se caen, la siguiente visita empieza un perfil más abajo.
+
+| | mínima | baja | media | alta |
+| --- | --- | --- | --- | --- |
+| Pensada para | Celeron, sin GPU, 2–4 GB | integradas viejas, celulares modestos | celulares buenos, integradas | integradas nuevas, dedicadas |
+| Triángulos | ~150 mil | ~0,5 M | ~1,4 M | ~2,7 M |
+| Memoria de texturas | ~60 MB | ~60 MB | ~195 MB | ~195 MB |
+| Sombras, rayos de sol | no | no | sí | sí, y enfoque de lente |
+
+Los números están en `src/engine/quality.js`. Para probar uno: `?calidad=minima` en la dirección.
+Requisito único: un navegador con WebGL 2.
 
 ## Los bailes
 
@@ -46,4 +63,5 @@ queda en `assets/original/`, fuera de git por su peso. Las animaciones y la canc
 - `src/engine/flowers.js`, `grass.js`, `trees.js`, `terrain.js`, `particles.js`: dibujo por instancias y sus shaders.
 - `src/engine/sky.js`: dispersión atmosférica, sol, luna, estrellas, nubes y exposición.
 - `src/engine/post.js`: enfoque de lente, resplandor, rayos de sol y revelado.
-- `src/engine/world.js`: une todo y ajusta la resolución interna según los fps.
+- `src/engine/quality.js`: perfiles, medición de la GPU y memoria de caídas.
+- `src/engine/world.js`: une todo y ajusta resolución y perfil según los fps.

@@ -6,7 +6,7 @@ const VERT = 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.x
 const BAD = 'varying vec2 vUv;\nbool bad(vec3 c){ return any(isnan(c)) || any(isinf(c)) || !(dot(c,c) < 1e9); }\n';
 const pass = (frag, uniforms) => new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: BAD + frag, uniforms, depthTest: false, depthWrite: false });
 const u = (value) => ({ value });
-const LEVELS = 6;
+const LEVELS = 6; // máximo de escalones del resplandor
 
 export class Post {
   constructor(U) {
@@ -15,6 +15,8 @@ export class Post {
     this.quad.frustumCulled = false;
     this.cam = new THREE.OrthographicCamera();
     this.dofOn = true;
+    this.raysOn = true;
+    this.levels = LEVELS;
     const hf = { type: THREE.HalfFloatType, depthBuffer: false };
     this.main = new THREE.WebGLRenderTarget(4, 4, { type: THREE.UnsignedInt101111Type, format: THREE.RGBFormat, samples: 2 });
     this.main.depthTexture = new THREE.DepthTexture(4, 4, THREE.UnsignedIntType);
@@ -82,12 +84,26 @@ export class Post {
       { uT: u(null), uDof: u(null), uBloom: u(null), uRays: u(null), uPx: u(new THREE.Vector2()), uExp: u(1), uTime: U.uTime, uNight: U.uNight, uRay: u(0), uDofOn: u(1), uFade: u(1), uDbg: u(0) });
   }
 
+  setQuality({ msaa, foco, lite, brillo }) {
+    this.dofOn = !!foco;
+    this.raysOn = !lite;
+    this.levels = brillo;
+    if (this.main.samples !== msaa) { this.main.dispose(); this.main.samples = msaa; }
+  }
+
+  /** Materiales que usa el perfil actual, con el destino donde se pintan. */
+  get used() {
+    return [[this.mDown, this.mips[0]], [this.mUp, this.ups[0]], ...(this.dofOn ? [[this.mFocus, this.focus[0]], [this.mPre, this.pre], [this.mDof, this.dof]] : []), ...(this.raysOn ? [[this.mRays, this.rays]] : []), [this.mOut, null]];
+  }
+
   resize(w, h) {
     this.w = w; this.h = h;
     this.main.setSize(w, h);
-    this.pre.setSize(w >> 1, h >> 1);
-    this.dof.setSize(w >> 1, h >> 1);
-    this.rays.setSize(w >> 2, h >> 2);
+    // lo que el perfil no usa queda en 4 px: no gasta memoria
+    const half = this.dofOn ? [w >> 1, h >> 1] : [4, 4];
+    this.pre.setSize(...half);
+    this.dof.setSize(...half);
+    this.rays.setSize(...(this.raysOn ? [w >> 2, h >> 2] : [4, 4]));
     this.mips.forEach((m, i) => m.setSize(Math.max(2, w >> (i + 1)), Math.max(2, h >> (i + 1))));
     this.ups.forEach((m, i) => m.setSize(Math.max(2, w >> (i + 1)), Math.max(2, h >> (i + 1))));
   }
@@ -114,13 +130,13 @@ export class Post {
     }
     const dn = this.mDown.uniforms;
     let src = this.main;
-    this.mips.forEach((m, i) => {
+    this.mips.slice(0, this.levels).forEach((m, i) => {
       dn.uT.value = src.texture; dn.uPx.value.set(1 / src.width, 1 / src.height); dn.uFirst.value = i ? 0 : world.sky.exposure;
       this.draw(r, this.mDown, m);
       src = m;
     });
     const up = this.mUp.uniforms;
-    for (let i = LEVELS - 2; i >= 0; i--) {
+    for (let i = this.levels - 2; i >= 0; i--) {
       up.uT.value = src.texture; up.uB.value = this.mips[i].texture; up.uPx.value.set(1 / src.width, 1 / src.height);
       this.draw(r, this.mUp, this.ups[i]);
       src = this.ups[i];
@@ -130,7 +146,7 @@ export class Post {
     const k = Math.max(0, Math.min(1, (facing - 0.25) / 0.5)) * Math.max(0, 1 - world.U.uSunDir.value.y * 1.6);
     const o = this.mOut.uniforms;
     o.uRay.value = 0;
-    if (k > 0.01) {
+    if (k > 0.01 && this.raysOn) {
       const q = this.mRays.uniforms;
       q.uT.value = this.mips[1].texture; q.uD.value = D; q.uS.value.set(s.x * 0.5 + 0.5, s.y * 0.5 + 0.5); q.uExp.value = world.sky.exposure;
       this.draw(r, this.mRays, this.rays);
