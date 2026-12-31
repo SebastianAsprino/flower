@@ -2,9 +2,6 @@
 export const TITULO = 'flower';
 export const DEDICATORIA = '';
 
-// El mensaje gigante que flota sobre el primer grupo grande (un renglón por elemento).
-export const MENSAJE = ['aprende a promtear', 'bien compae'];
-
 // Carteles: a cuántos metros de cada grupo grande se clavan. Solo muestran la distancia.
 export const CARTELES = [70, 50, 30, 10];
 

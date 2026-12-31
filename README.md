@@ -54,8 +54,8 @@ queda en `assets/original/`, fuera de git por su peso. Las animaciones y la canc
 
 ## Dónde está cada cosa
 
-- `src/config.js`: título, dedicatoria, mensaje flotante, distancias de los carteles, semilla del reparto y pulso de la canción.
-- `src/engine/show.js`: las bailarinas, el mensaje de flores y los carteles.
+- `src/config.js`: título, dedicatoria, distancias de los carteles, semilla del reparto y pulso de la canción.
+- `src/engine/show.js`: las bailarinas y los carteles.
 - `src/engine/audio.js`: viento, pájaros, grillos y la canción por cercanía.
 - `scripts/hojas.mjs`: convierte las animaciones en hojas de cuadros.
 - `src/engine/botany.js`: las seis flores, pétalo por pétalo. Es también el texto del modo código.
