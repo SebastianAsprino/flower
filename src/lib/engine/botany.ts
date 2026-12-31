@@ -1,7 +1,7 @@
 // Botánica: cada flor es una función. Ningún modelo, ninguna foto.
 // Un pétalo es una superficie P(u, v): v sube de la base a la punta, u va de borde a borde.
 import * as THREE from 'three';
-import { mulberry, lerp, clamp, smooth } from './noise.js';
+import { mulberry, lerp, clamp, smooth } from './noise.ts';
 
 const { sin, cos, PI, abs, pow, sqrt, max, min, round } = Math;
 const TAU = PI * 2;
@@ -9,12 +9,18 @@ const GOLDEN = PI * (3 - sqrt(5)); // el ángulo con el que crecen las flores de
 
 export const PETAL = 0, GREEN = 1, CORE = 2;
 
+type Punto = [x: number, y: number, z: number];
+type Superficie = (u: number, v: number) => Punto;
+interface Acabado { rnd?: number; ao?: (u: number, v: number) => number; head?: number }
+/** Medidas de una flor: alto del tallo, radio de la corola y dónde queda su centro. */
+export interface Porte { H: number; r: number; headY: number; headX: number }
+
 /** Acumula superficies paramétricas en una sola malla. */
 class Mesh {
-  pos = []; nor = []; uv = []; part = []; idx = [];
+  pos: number[] = []; nor: number[] = []; uv: number[] = []; part: number[] = []; idx: number[] = [];
 
   /** fn(u, v) -> [x, y, z]; ao(u, v) -> 0..1; head: pertenece a la corola */
-  surface(fn, nu, nv, type, { rnd = 0, ao = () => 1, head = 1 } = {}) {
+  surface(fn: Superficie, nu: number, nv: number, type: number, { rnd = 0, ao = () => 1, head = 1 }: Acabado = {}): void {
     const base = this.pos.length / 3, e = 1e-3;
     for (let j = 0; j <= nv; j++)
       for (let i = 0; i <= nu; i++) {
@@ -22,7 +28,7 @@ class Mesh {
         const p = fn(u, v);
         const a = fn(u - e, v), b = fn(u + e, v), c = fn(u, max(v - e, 0)), d = fn(u, v + e);
         const du = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], dv = [d[0] - c[0], d[1] - c[1], d[2] - c[2]];
-        let n = [du[1] * dv[2] - du[2] * dv[1], du[2] * dv[0] - du[0] * dv[2], du[0] * dv[1] - du[1] * dv[0]];
+        let n: Punto = [du[1] * dv[2] - du[2] * dv[1], du[2] * dv[0] - du[0] * dv[2], du[0] * dv[1] - du[1] * dv[0]];
         let l = Math.hypot(...n);
         if (l < 1e-14) { n = [0, 1, 0]; l = 1; } // punta degenerada
         this.pos.push(...p);
@@ -38,7 +44,7 @@ class Mesh {
   }
 
   /** Aplica una transformación a los vértices añadidos desde `from`. */
-  place(from, m) {
+  place(from: number, m: THREE.Matrix4): void {
     const v = new THREE.Vector3(), nm = new THREE.Matrix3().getNormalMatrix(m);
     for (let i = from; i < this.pos.length; i += 3) {
       v.fromArray(this.pos, i).applyMatrix4(m).toArray(this.pos, i);
@@ -46,9 +52,9 @@ class Mesh {
     }
   }
 
-  geometry() {
+  geometry(): THREE.InstancedBufferGeometry {
     const g = new THREE.InstancedBufferGeometry();
-    const f = (a, n) => new THREE.BufferAttribute(new Float32Array(a), n);
+    const f = (a: number[], n: number) => new THREE.BufferAttribute(new Float32Array(a), n);
     g.setAttribute('position', f(this.pos, 3));
     g.setAttribute('normal', f(this.nor, 3));
     g.setAttribute('uv', f(this.uv, 2));
@@ -59,7 +65,7 @@ class Mesh {
 }
 
 /** Perfil de un pétalo: integra la inclinación phi(v) y devuelve radio y altura. */
-function profile(len, r0, phi, n = 24) {
+function profile(len: number, r0: number, phi: (v: number) => number, n = 24): (v: number) => [r: number, y: number] {
   const R = [r0], Y = [0];
   for (let i = 1; i <= n; i++) {
     const a = phi((i - 0.5) / n);
@@ -74,11 +80,11 @@ function profile(len, r0, phi, n = 24) {
 
 const deg = PI / 180;
 const HEAD = new THREE.Matrix4();
-const tilt = (y, a, dx = 0) =>
+const tilt = (y: number, a: number, dx = 0) =>
   HEAD.clone().makeTranslation(dx, y, 0).multiply(new THREE.Matrix4().makeRotationZ(-a));
 
-function stem(m, H, r0, r1, bow, q, x0 = 0, z0 = 0) {
-  const at = (v) => [x0 + bow * v * v, H * v, z0 + bow * 0.4 * sin(v * 3)];
+function stem(m: Mesh, H: number, r0: number, r1: number, bow: number, q: number, x0 = 0, z0 = 0) {
+  const at = (v: number): Punto => [x0 + bow * v * v, H * v, z0 + bow * 0.4 * sin(v * 3)];
   if (q === 2) {
     m.surface((u, v) => { const c = at(v); return [c[0] + u * r0 * 1.4, c[1], c[2] + u * r0]; }, 1, 1, GREEN, { head: 0, ao: (u, v) => 0.3 + 0.7 * v });
     return;
@@ -90,7 +96,7 @@ function stem(m, H, r0, r1, bow, q, x0 = 0, z0 = 0) {
 }
 
 /** Hoja: nace en (x, y, z), sale hacia el ángulo a, se arquea y cae. */
-function leaf(m, [x, y, z], a, len, w, rise, droop, nu, nv, rnd = 0) {
+function leaf(m: Mesh, [x, y, z]: Punto, a: number, len: number, w: number, rise: number, droop: number, nu: number, nv: number, rnd = 0) {
   const c = cos(a), s = sin(a);
   m.surface((u, v) => {
     const W = w * pow(sin(PI * min(1, 0.04 + 0.96 * pow(v, 0.8))), 0.85);
@@ -100,7 +106,7 @@ function leaf(m, [x, y, z], a, len, w, rise, droop, nu, nv, rnd = 0) {
 }
 
 /** Cúpula central (polen, estambres). */
-function dome(m, r, h, y, nu, nv, ao = 1) {
+function dome(m: Mesh, r: number, h: number, y: number, nu: number, nv: number, ao = 1) {
   m.surface((u, v) => {
     const a = -u * PI, t = v * PI * 0.5;
     return [cos(a) * r * cos(t), y + h * sin(t), sin(a) * r * cos(t)];
@@ -108,7 +114,7 @@ function dome(m, r, h, y, nu, nv, ao = 1) {
 }
 
 // ───────────────────────────── rosa ─────────────────────────────
-function rosa(m, q) {
+function rosa(m: Mesh, q: number): Porte {
   const rng = mulberry(5), H = 0.62, N = [30, 13, 6][q], [nu, nv] = [[8, 8], [3, 3], [2, 2]][q];
   stem(m, H, 0.0032, 0.0026, 0.03, q);
   const from = m.pos.length;
@@ -141,7 +147,7 @@ function rosa(m, q) {
   // hojas compuestas de cinco folíolos
   const nodes = [[0.2, 0.4], [0.33, 2.7], [0.45, 4.7]];
   for (const [y, a] of q === 2 ? nodes.slice(1) : nodes) {
-    const L = 0.1, o = (d) => [0.03 * pow(y / H, 2) + cos(a) * d, y + d * 0.45, sin(a) * d];
+    const L = 0.1, o = (d: number): Punto => [0.03 * pow(y / H, 2) + cos(a) * d, y + d * 0.45, sin(a) * d];
     const [lu, lv] = q === 0 ? [4, 6] : [2, 3];
     if (q === 2) { leaf(m, o(0.02), a, 0.1, 0.034, 0.4, 0.3, 2, 2); continue; }
     leaf(m, o(L * 0.8), a, 0.058, 0.02, 0.35, 0.35, lu, lv, 0.2);
@@ -155,7 +161,7 @@ function rosa(m, q) {
 }
 
 // ─────────────────────────── amapola ────────────────────────────
-function amapola(m, q) {
+function amapola(m: Mesh, q: number): Porte {
   const rng = mulberry(8), H = 0.56, [nu, nv] = [[18, 10], [7, 4], [2, 2]][q];
   stem(m, H, 0.0019, 0.0014, 0.035, q);
   const from = m.pos.length;
@@ -190,7 +196,11 @@ function amapola(m, q) {
 }
 
 // ─────────────── compuestas: margarita, cosmos, aciano ───────────
-function rays(m, { n, L, w, rise, fall, notch = 0, layers = 1, rng, seg, tip = 2.5, y0 = 0, r0 }) {
+interface Corona {
+  n: number; L: number; w: number; r0: number; rise: number; fall: number; rng: () => number; seg: number[];
+  notch?: number; layers?: number; tip?: number; y0?: number;
+}
+function rays(m: Mesh, { n, L, w, rise, fall, notch = 0, layers = 1, rng, seg, tip = 2.5, y0 = 0, r0 }: Corona) {
   for (let l = 0; l < layers; l++)
     for (let i = 0; i < n; i++) {
       const th = ((i + l * 0.5) / n) * TAU + (rng() - 0.5) * 0.09, rnd = rng(), len = L * lerp(0.9, 1.06, rng());
@@ -206,7 +216,7 @@ function rays(m, { n, L, w, rise, fall, notch = 0, layers = 1, rng, seg, tip = 2
     }
 }
 
-function margarita(m, q) {
+function margarita(m: Mesh, q: number): Porte {
   const rng = mulberry(4), H = 0.44;
   stem(m, H, 0.0016, 0.0012, 0.02, q);
   const from = m.pos.length;
@@ -218,7 +228,7 @@ function margarita(m, q) {
   return { H, r: 0.028, headY: H, headX: 0.02 };
 }
 
-function cosmos(m, q) {
+function cosmos(m: Mesh, q: number): Porte {
   const rng = mulberry(9), H = 0.7;
   stem(m, H, 0.0018, 0.0011, 0.05, q);
   const from = m.pos.length;
@@ -233,7 +243,7 @@ function cosmos(m, q) {
   return { H, r: 0.04, headY: H, headX: 0.05 };
 }
 
-function aciano(m, q) {
+function aciano(m: Mesh, q: number): Porte {
   const rng = mulberry(6), H = 0.52;
   stem(m, H, 0.0015, 0.0013, 0.025, q);
   const from = m.pos.length;
@@ -263,7 +273,7 @@ function aciano(m, q) {
 }
 
 // ─────────────────────────── lavanda ────────────────────────────
-function lavanda(m, q) {
+function lavanda(m: Mesh, q: number): Porte {
   const rng = mulberry(3), H = 0.6, stems = [7, 5, 4][q];
   for (let s = 0; s < stems; s++) {
     const a = s * GOLDEN, d = 0.02 + 0.075 * sqrt(s / stems), h = lerp(0.42, 0.54, rng()), bow = d * 1.2;
@@ -297,7 +307,7 @@ function lavanda(m, q) {
 }
 
 // ─────────── a lo lejos: diez triángulos bastan ───────────
-function silueta(m, s, { H, r, headY, headX }) {
+function silueta(m: Mesh, s: number, { H, r, headY, headX }: Porte) {
   stem(m, H, 0.0022, 0.0022, headX, 2);
   const from = m.pos.length;
   if (s === 3) {
@@ -322,8 +332,8 @@ function silueta(m, s, { H, r, headY, headX }) {
 const BUILD = [rosa, amapola, margarita, lavanda, aciano, cosmos];
 
 /** Devuelve la geometría de una especie en cuatro niveles de detalle. */
-export function grow(species) {
-  let info;
+export function grow(species: number): Porte & { lods: THREE.InstancedBufferGeometry[] } {
+  let info!: Porte;
   const lods = [0, 1, 2].map((q) => {
     const m = new Mesh();
     info = BUILD[species](m, q);

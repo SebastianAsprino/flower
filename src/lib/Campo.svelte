@@ -1,9 +1,10 @@
-<script>
+<script lang="ts">
   import { onMount } from 'svelte';
-  import { World } from './engine/world.js';
-  import { PERFILES, elegir, recordar } from './engine/quality.js';
-  import { SPECIES, LATIN } from './engine/field.js';
-  import { TITULO, DEDICATORIA } from './config.js';
+  import { browser, dev } from '$app/env';
+  import { PERFILES, elegir, recordar } from './engine/quality.ts';
+  import { SPECIES, LATIN, type Species } from './engine/species.ts';
+  import type { World } from './engine/world.ts'; // solo el tipo: el motor se descarga aparte, en onMount
+  import { TITULO, DEDICATORIA } from './config.ts';
 
   const HORAS = [
     { h: 6.55, n: 'amanecer' },
@@ -12,25 +13,39 @@
     { h: 21.4, n: 'noche' },
   ];
 
-  let canvas, world, cierre;
+  type Reloj = ReturnType<typeof setTimeout>;
+  type Dedo = { x: number; y: number; x0: number; y0: number; t: number; izq: boolean };
+  type Accion = [tecla: string, texto: string, hacer?: () => void];
+
+  let canvas: HTMLCanvasElement;
+  let world: World; // existe desde que `listo` es verdadero; nada lo toca antes
+  let cierre: Reloj | undefined, plazo: Reloj | undefined;
   let listo = $state(false), dentro = $state(false), fallo = $state('');
-  let hora = $state(17.66), especie = $state(1), vista = $state(null), sembradas = $state(0);
+  let hora = $state(17.66), especie = $state(1), vista = $state<Species | null>(null), sembradas = $state(0);
   let codigo = $state(false), vuelo = $state(false), sonido = $state(true), capturado = $state(false), oculto = $state(false), ayuda = $state(true);
-  let palanca = $state(null);
-  let paso = $state('Preparando el campo'), avance = $state(0), nivel = $state(0), fijo = $state(false), sugerido = $state(0), caida = $state(false);
-  let panel = $state(false), marca = $state(0), cambiando = $state(false), plazo;
-  const tactil = matchMedia('(pointer: coarse)').matches;
+  let palanca = $state<{ x: number; y: number; dx: number; dy: number } | null>(null);
+  let paso = $state('Descargando el campo'), avance = $state(0), nivel = $state(0), fijo = $state(false), sugerido = $state(0), caida = $state(false);
+  let panel = $state(false), marca = $state(0), cambiando = $state(false);
+  const tactil = browser && matchMedia('(pointer: coarse)').matches;
   const reloj = $derived(`${String(Math.floor(hora) % 24).padStart(2, '0')}:${String(Math.floor((hora % 1) * 60)).padStart(2, '0')}`);
 
   onMount(() => {
-    let timer, fuera = false;
+    let timer: ReturnType<typeof setInterval> | undefined, fuera = false;
     // un respiro para que la portada pinte antes de levantar el mundo
     const id = setTimeout(async () => {
-      let w;
+      let motor: typeof import('./engine/world.ts'), w: World;
+      try {
+        motor = await import('./engine/world.ts');
+      } catch (e) {
+        console.error(e);
+        fallo = 'No se pudo descargar el campo. Revisá tu conexión y recargá la página.';
+        return;
+      }
+      if (fuera) return;
       try {
         const q = elegir();
         if (!q) throw new Error('sin WebGL 2');
-        w = await World.crear(canvas, q, (texto, k) => { paso = texto; avance = k; }, caer);
+        w = await motor.World.crear(canvas, q, (texto, k) => { paso = texto; avance = k; }, caer);
       } catch (e) {
         console.error(e);
         if (!caida) fallo = 'Tu navegador no pudo iniciar WebGL 2. Activá la aceleración por hardware y recargá la página.';
@@ -40,7 +55,7 @@
       world = w;
       ({ nivel, fijo, recomendado: sugerido } = w);
       w.alCambiar = (n) => { nivel = n; sugerido = w.recomendado; if (panel && !cambiando) marca = fijo ? n + 1 : 0; };
-      if (import.meta.env.DEV) window.__w = world;
+      if (dev) window.__w = world;
       sembradas = world.plantedCount;
       world.start();
       requestAnimationFrame(() => requestAnimationFrame(() => (listo = true)));
@@ -55,7 +70,7 @@
     return () => { fuera = true; clearTimeout(id); clearTimeout(plazo); clearInterval(timer); document.removeEventListener('pointerlockchange', lock); world?.dispose(); };
   });
 
-  function caer(n, pronto) {
+  function caer(n: number, pronto: boolean) {
     caida = true;
     panel = false;
     if (world?.audio.on) world.audio.toggle(false);
@@ -80,7 +95,7 @@
     if (capturado) sembrar();
     else if (!tactil) capturar();
   }
-  const ponerHora = (h) => { hora = h; world.hourTarget = h; };
+  const ponerHora = (h: number) => { hora = h; world.hourTarget = h; };
   function siguienteHora() {
     const i = HORAS.findIndex((x) => x.h > hora + 0.2);
     ponerHora(HORAS[i < 0 ? 0 : i].h);
@@ -94,7 +109,7 @@
 
   // panel de calidad (tecla K). Con el mouse capturado no hay clic: K avanza y se aplica al soltar
   const OPCIONES = ['automática', ...PERFILES.map((p) => p.id)];
-  const cerrarEn = (ms) => { clearTimeout(plazo); plazo = setTimeout(() => (panel = false), ms); };
+  const cerrarEn = (ms: number) => { clearTimeout(plazo); plazo = setTimeout(() => (panel = false), ms); };
   function calidad() {
     if (cambiando) return;
     if (!panel) {
@@ -104,13 +119,13 @@
       cerrarEn(5000);
     } else elegirCalidad((marca + 1) % OPCIONES.length, 900);
   }
-  function elegirCalidad(i, espera = 0) {
+  function elegirCalidad(i: number, espera = 0) {
     if (cambiando) return;
     marca = i;
     clearTimeout(plazo);
     plazo = setTimeout(aplicarCalidad, espera);
   }
-  async function aplicarCalidad() {
+  async function aplicarCalidad(): Promise<void> {
     if (world.cambiando) return void (plazo = setTimeout(aplicarCalidad, 300)); // el ajuste automático está a medias
     const n = marca ? marca - 1 : null;
     if (n !== (fijo ? nivel : null)) {
@@ -124,7 +139,7 @@
   }
 
   // menú de acciones (tecla Q): sirve de ayuda y también de botonera
-  const ACCIONES = $derived([
+  const ACCIONES = $derived<Accion[]>([
     ['W A S D', 'caminar'], ['Shift', 'correr'], ['Ctrl', vuelo ? 'bajar' : 'agacharse'],
     ['clic', `sembrar ${SPECIES[especie]}`, sembrar], ['1–6', 'elegir otra flor', () => (especie = (especie + 1) % 6)],
     ['T', 'cambiar la hora', siguienteHora], ['C', codigo ? 'salir del código' : 'ver el código', verCodigo],
@@ -138,7 +153,7 @@
     oculto = false;
   }
 
-  function tecla(e) {
+  function tecla(e: KeyboardEvent) {
     if (!dentro || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
     const k = e.key.toLowerCase();
     if (panel && k === 'escape') panel = false;
@@ -154,15 +169,15 @@
   }
 
   // táctil: mitad izquierda camina, mitad derecha mira, toque corto siembra
-  const dedos = new Map();
-  function baja(e) {
+  const dedos = new Map<number, Dedo>();
+  function baja(e: PointerEvent) {
     if (e.pointerType === 'mouse' || !dentro) return;
     canvas.setPointerCapture(e.pointerId);
     const izq = e.clientX < innerWidth / 2 && !palanca;
     dedos.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t: performance.now(), izq });
     if (izq) palanca = { x: e.clientX, y: e.clientY, dx: 0, dy: 0 };
   }
-  function mueve(e) {
+  function mueve(e: PointerEvent) {
     const d = dedos.get(e.pointerId);
     if (!d) return;
     if (d.izq) {
@@ -174,7 +189,7 @@
     } else world.controls.look(-(e.clientX - d.x), -(e.clientY - d.y), 0.0052);
     d.x = e.clientX; d.y = e.clientY;
   }
-  function sube(e) {
+  function sube(e: PointerEvent) {
     const d = dedos.get(e.pointerId);
     if (!d) return;
     dedos.delete(e.pointerId);
@@ -187,7 +202,7 @@
 
 <canvas bind:this={canvas} onclick={clic} onpointerdown={baja} onpointermove={mueve} onpointerup={sube} onpointercancel={sube} aria-label="Campo de flores en 3D"></canvas>
 
-<div class="velo" class:abierto={listo && !fallo}></div>
+<div class={['velo', { abierto: listo && !fallo }]}></div>
 
 {#if caida}
   <div class="fallo" role="alert">
@@ -201,16 +216,17 @@
     <h1>{TITULO}</h1>
     {#if DEDICATORIA}<p class="dedicatoria">{DEDICATORIA}</p>{/if}
     <button class="entrar" onclick={entrar} disabled={!listo} style:--avance={listo ? 1 : avance} aria-live="polite">{listo ? 'Entrar al campo' : `${paso}…`}</button>
+    <noscript><p>Esta página necesita JavaScript.</p></noscript>
   </main>
 {:else}
-  <div class="hud" class:oculto class:libre={!capturado}>
-    {#if capturado}<i class="mira" class:sobre={vista}></i>{/if}
+  <div class={['hud', { oculto, libre: !capturado }]}>
+    {#if capturado}<i class={['mira', { sobre: vista }]}></i>{/if}
 
-    <div class="ficha" class:visible={vista}>
+    <div class={['ficha', { visible: vista }]}>
       {#if vista}<em>{LATIN[vista]}</em><span>{vista}</span>{/if}
     </div>
 
-    <section class="menu" class:abierto={ayuda}>
+    <section class={['menu', { abierto: ayuda }]}>
       <button class="titulo" aria-expanded={ayuda} onclick={menu}>
         {#if !tactil}<kbd>Q</kbd>{/if}{ayuda ? 'cerrar menú' : 'acciones'}
       </button>
@@ -229,7 +245,7 @@
     <footer>
       <div class="semillas" role="radiogroup" aria-label="Flor para sembrar">
         {#each SPECIES as s, i}
-          <button role="radio" aria-checked={especie === i} class:activa={especie === i} onclick={() => (especie = i)}>{s}</button>
+          <button role="radio" aria-checked={especie === i} class={{ activa: especie === i }} onclick={() => (especie = i)}>{s}</button>
         {/each}
         {#if sembradas}
           <button class="borrar" onclick={() => { world.clearPlanted(); sembradas = 0; }}>quitar mis {sembradas}</button>
@@ -240,14 +256,14 @@
         <span class="reloj">{reloj}</span>
         <input type="range" min="4.5" max="24" step="0.01" value={hora} oninput={(e) => ponerHora(+e.currentTarget.value)} aria-label="Hora del día" aria-valuetext={reloj} />
         <div class="horas">
-          {#each HORAS as { h, n }}<button class:activa={Math.abs(h - hora) < 0.3} onclick={() => ponerHora(h)}>{n}</button>{/each}
+          {#each HORAS as { h, n }}<button class={{ activa: Math.abs(h - hora) < 0.3 }} onclick={() => ponerHora(h)}>{n}</button>{/each}
         </div>
       </div>
 
       <div class="modos">
-        <button aria-pressed={codigo} class:activa={codigo} onclick={verCodigo}>código</button>
-        <button aria-pressed={vuelo} class:activa={vuelo} onclick={volar}>volar</button>
-        <button aria-pressed={sonido} class:activa={sonido} onclick={sonar}>sonido</button>
+        <button aria-pressed={codigo} class={{ activa: codigo }} onclick={verCodigo}>código</button>
+        <button aria-pressed={vuelo} class={{ activa: vuelo }} onclick={volar}>volar</button>
+        <button aria-pressed={sonido} class={{ activa: sonido }} onclick={sonar}>sonido</button>
       </div>
     </footer>
   </div>
@@ -255,7 +271,7 @@
     <section class="calidades" aria-label="Calidad de imagen" aria-busy={cambiando}>
       <div class="opciones" role="radiogroup" aria-label="Calidad">
         {#each OPCIONES as o, i}
-          <button role="radio" aria-checked={marca === i} class:activa={marca === i} disabled={cambiando} onclick={() => elegirCalidad(i)}>
+          <button role="radio" aria-checked={marca === i} class={{ activa: marca === i }} disabled={cambiando} onclick={() => elegirCalidad(i)}>
             {#if !tactil}<kbd>{i + 1}</kbd>{/if}
             <strong>{o}</strong>
             <small>{i ? PERFILES[i - 1].para : fijo ? `sería ${PERFILES[sugerido].id}` : `ahora ${PERFILES[nivel].id}`}</small>

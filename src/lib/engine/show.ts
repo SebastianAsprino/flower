@@ -1,14 +1,17 @@
 // Las bailarinas y los carteles del sendero.
 import * as THREE from 'three';
-import { COMMON } from './glsl.js';
-import { CLIPS, DANCERS, GROUPS, STAGES, TILE, heightAt, pathZ } from './field.js';
+import { COMMON } from './glsl.ts';
+import { CLIPS, DANCERS, GROUPS, STAGES, TILE, heightAt, pathZ, type Dancer, type Group, type Stage } from './field.ts';
+import type { Ambience } from './audio.ts';
+import type { Perfil } from './quality.ts';
+import type { Uniforms } from './types.ts';
 import HOJAS from '../baile/hojas.json';
-import { CARTELES, PULSO } from '../config.js';
+import { CARTELES, PULSO } from '../config.ts';
 
-const SHEETS = import.meta.glob('../baile/**/*.webp', { eager: true, query: '?url', import: 'default' });
+const SHEETS = import.meta.glob<string>('../baile/**/*.webp', { eager: true, query: '?url', import: 'default' });
 
-const near = (v, c) => v + TILE * Math.round((c - v) / TILE);
-const canvasTex = (c) => {
+const near = (v: number, c: number) => v + TILE * Math.round((c - v) / TILE);
+const canvasTex = (c: HTMLCanvasElement) => {
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 8;
@@ -60,19 +63,32 @@ void main(){
   gl_FragColor=vec4(applyFog(c,vW),1.);
 }`;
 
+/** Un grupo con su copia periódica más cercana a la cámara (X, Z) y a cuántos metros está. */
+export type LiveGroup = Group & { d: number; X: number; Z: number };
+
+/** Una animación: su hoja de cuadros, la tabla tiempo -> cuadro y lo que dura la vuelta en segundos. */
+interface Clip { grid: number; alto: number; lut: Uint8Array; loop: number }
+type LiveDancer = Dancer & { c: Clip; y: number; size: number; d: number; X: number; Z: number };
+interface Sign { x: number; z: number; lado: number; o: THREE.Group; sm: THREE.Group }
+
 export class Show {
-  constructor(U, scene, shadowScene, { bailan, lite }) {
-    this.shade = 28;
-    this.far = bailan; // más lejos que esto no se dibujan
+  readonly groups: LiveGroup[] = GROUPS.map((g) => ({ ...g, d: 1e9, X: g.x, Z: g.z }));
+  /** Se cumple cuando los carteles están puestos. */
+  readonly ready: Promise<void>;
+
+  private shade = 28;
+  private far: number; // más lejos que esto no se dibujan
+  private small: boolean;
+  private clock = 0;
+  private readonly clips: Clip[];
+  private readonly crew: LiveDancer[];
+  private readonly uD: Uniforms & { uT: THREE.IUniform<THREE.Texture[]>; uBeat: THREE.IUniform<number>; uGrid: THREE.IUniform<number[]> };
+  private readonly crowdMeshes: THREE.Mesh<THREE.InstancedBufferGeometry>[];
+  private readonly signs: Sign[] = [];
+
+  constructor(private readonly U: Uniforms, private readonly scene: THREE.Scene, private readonly shadowScene: THREE.Scene, { bailan, lite }: Perfil) {
+    this.far = bailan;
     this.small = lite;
-    this.U = U;
-    this.scene = scene;
-    this.shadowScene = shadowScene;
-    this.beat = 0;
-    this.clock = 0;
-    this.groups = GROUPS.map((g) => ({ ...g, d: 1e9, X: g.x, Z: g.z }));
-    this.crowd();
-    this.signs = [];
     // los carteles necesitan la tipografía cargada
     const F = '800 200px "Baloo 2"';
     // (con mala conexión no se espera más de 4 s: salen con otra letra)
@@ -80,14 +96,12 @@ export class Show {
       // siempre del lado contrario al grupo, para no taparlo
       for (const s of STAGES) for (const m of CARTELES) this.sign(s, m, s.z > pathZ(s.x) ? -1 : 1);
     });
-  }
 
-  crowd() {
     const n = DANCERS.length;
     // cada animación: su hoja, su tabla tiempo -> cuadro (en pasos de 10 ms) y su velocidad,
     // ajustada apenas para que la vuelta entera calce con la canción
     this.clips = CLIPS.map(({ id }) => {
-      const { grid, alto, fines } = HOJAS[id], end = fines.at(-1), beat = 60 / PULSO.bpm / 2;
+      const { grid, alto, fines } = HOJAS[id], end = fines.at(-1)!, beat = 60 / PULSO.bpm / 2;
       const lut = new Uint8Array(end / 10);
       for (let i = 0, f = 0; i < lut.length; i++) { while (fines[f] <= i * 10) f++; lut[i] = f; }
       return { grid, alto, lut, loop: Math.max(1, Math.round(end / 1000 / beat)) * beat };
@@ -97,7 +111,7 @@ export class Show {
       return { ...d, c, y: y - (CLIPS[d.clip].id === 'saludo' ? 0.06 : 0.035), size: d.h / c.alto, d: 0, X: 0, Z: 0 };
     });
     this.uD = { ...this.U, uT: { value: [] }, uBeat: { value: 0 }, uGrid: { value: this.clips.map((c) => c.grid) } };
-    const make = (max) => {
+    const make = (max: number) => {
       const g = new THREE.InstancedBufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, 0, 0, 0.5, 0, 0, -0.5, 1, 0, 0.5, 1, 0], 3));
       g.setIndex([0, 1, 2, 1, 3, 2]);
@@ -105,7 +119,7 @@ export class Show {
       g.instanceCount = 0;
       return g;
     };
-    const mat = (fragmentShader, o) => new THREE.ShaderMaterial({ vertexShader: V_DANCE, fragmentShader, uniforms: this.uD, side: THREE.DoubleSide, ...o });
+    const mat = (fragmentShader: string, o: THREE.ShaderMaterialParameters = {}) => new THREE.ShaderMaterial({ vertexShader: V_DANCE, fragmentShader, uniforms: this.uD, side: THREE.DoubleSide, ...o });
     const mesh = new THREE.Mesh(make(n), mat(F_DANCE, { transparent: true })), sm = new THREE.Mesh(make(n), mat(F_DANCE_SH));
     mesh.renderOrder = 10;
     for (const m of [mesh, sm]) { m.frustumCulled = false; m.visible = false; }
@@ -116,7 +130,7 @@ export class Show {
   }
 
   /** Baja las hojas de cuadros: a media resolución ocupan la cuarta parte de la memoria. */
-  dress() {
+  private dress(): Promise<void> {
     const load = new THREE.TextureLoader(), small = this.small, old = this.uD.uT.value;
     return Promise.all(CLIPS.map(({ id }) => load.loadAsync(SHEETS[`../baile/${small ? 'chicas/' : ''}${id}.webp`]).then((t) => {
       t.premultiplyAlpha = true;
@@ -131,15 +145,15 @@ export class Show {
     }).catch((e) => console.warn('No pude cargar las bailarinas', e));
   }
 
-  setQuality({ bailan, lite, cobertura = 15 }) {
+  setQuality({ bailan, lite, cobertura = 15 }: Perfil): void {
     this.far = bailan;
     this.shade = cobertura + 13;
     if (lite !== this.small) { this.small = lite; this.dress(); }
   }
 
   /** Llena los planos visibles, de lejos a cerca, con el cuadro que toca. */
-  dance(p, look) {
-    const list = [], near2 = [];
+  private dance(p: THREE.Vector3, look: { x: number; z: number }): void {
+    const list: LiveDancer[] = [], near2: LiveDancer[] = [];
     for (const d of this.crew) {
       const X = near(d.x, p.x) - p.x, Z = near(d.z, p.z) - p.z, q = Math.hypot(X, Z);
       if (q > this.far) continue;
@@ -148,8 +162,8 @@ export class Show {
       if (q < 6 || X * look.x + Z * look.z > 0) list.push(d);
     }
     list.sort((a, b) => b.d - a.d);
-    const put = (g, L) => {
-      const A = g.attributes.iA, B = g.attributes.iB;
+    const put = (g: THREE.InstancedBufferGeometry, L: LiveDancer[]) => {
+      const A = g.attributes.iA as THREE.InstancedBufferAttribute, B = g.attributes.iB as THREE.InstancedBufferAttribute;
       L.forEach((d, i) => {
         const { lut, loop } = d.c, t = ((this.clock + d.t) / loop) % 1;
         A.array.set([d.X, d.y, d.Z, d.size], i * 4);
@@ -163,17 +177,17 @@ export class Show {
   }
 
   /** Cartel a `m` metros reales del grupo, del lado por el que se llega. */
-  sign(stage, m, lado) {
+  private sign(stage: Stage, m: number, lado: number): void {
     let x = stage.x + m;
     for (let i = 0; i < 12; i++) x += (m - Math.hypot(x - stage.x, pathZ(x) + lado * 1.75 - stage.z)) * 0.8;
-    const c = document.createElement('canvas'), W = (c.width = 512), H = (c.height = 232), g = c.getContext('2d');
+    const c = document.createElement('canvas'), W = (c.width = 512), H = (c.height = 232), g = c.getContext('2d')!;
     g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
     g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle';
     g.font = '800 178px "Baloo 2", sans-serif';
     g.fillText(`${m}M`, W / 2 - 22, H / 2 + 14);
     const w = 1.12, h = (w * H) / W, tip = 0.19;
     const uni = { ...this.U, uT: { value: canvasTex(c) }, uText: { value: 1 } };
-    const sh = new THREE.Shape([[-w / 2, -h / 2], [w / 2 - tip, -h / 2], [w / 2, 0], [w / 2 - tip, h / 2], [-w / 2, h / 2], [-w / 2 + 0.03, 0]].map((p) => new THREE.Vector2(...p)));
+    const sh = new THREE.Shape([[-w / 2, -h / 2], [w / 2 - tip, -h / 2], [w / 2, 0], [w / 2 - tip, h / 2], [-w / 2, h / 2], [-w / 2 + 0.03, 0]].map(([x, y]) => new THREE.Vector2(x, y)));
     const plank = new THREE.ExtrudeGeometry(sh, { depth: 0.035, bevelEnabled: true, bevelSize: 0.008, bevelThickness: 0.008, bevelSegments: 1 });
     const p = plank.attributes.position, uv = plank.attributes.uv;
     for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i) / w + 0.5, p.getY(i) / h + 0.5);
@@ -181,14 +195,14 @@ export class Show {
     const wood = new THREE.ShaderMaterial({ vertexShader: V_PLAIN, fragmentShader: F_WOOD, uniforms: { ...uni, uText: { value: 0 } } });
     const dark = new THREE.ShaderMaterial({ vertexShader: V_PLAIN, fragmentShader: 'void main(){ gl_FragColor=vec4(1.); }', uniforms: this.U });
     const post = new THREE.CylinderGeometry(0.042, 0.055, 1.95, 9).translate(0, 0.86, -0.055);
-    const build = (a, b) => { const o = new THREE.Group(), f = new THREE.Mesh(plank, a); f.position.set(0, 1.48, 0); f.rotation.z = (lado * 0.035); o.add(f, new THREE.Mesh(post, b)); return o; };
+    const build = (a: THREE.Material | THREE.Material[], b: THREE.Material) => { const o = new THREE.Group(), f = new THREE.Mesh(plank, a); f.position.set(0, 1.48, 0); f.rotation.z = (lado * 0.035); o.add(f, new THREE.Mesh(post, b)); return o; };
     const o = build([face, wood], wood), sm = build(dark, dark);
     this.scene.add(o);
     this.shadowScene.add(sm);
     this.signs.push({ x, z: pathZ(x) + lado * 1.75, lado, o, sm });
   }
 
-  update(cam, dt, audio) {
+  update(cam: THREE.Camera, dt: number, audio: Ambience): void {
     const p = cam.position, e = cam.matrixWorld.elements, song = audio.time();
     this.clock += dt;
     if (song !== null) { // el baile sigue a la canción, sin saltos
@@ -198,9 +212,9 @@ export class Show {
     let n = this.groups[0];
     for (const g of this.groups) { g.X = near(g.x, p.x); g.Z = near(g.z, p.z); g.d = Math.hypot(p.x - g.X, p.z - g.Z); if (g.d - g.r < n.d - n.r) n = g; }
     const b = ((this.clock - PULSO.fase) * PULSO.bpm) / 60;
-    this.beat = Math.exp(-(b - Math.floor(b)) * 4.5);
-    this.U.uStage.value.set(n.X, n.Z, n.d < 60 ? this.beat : 0, n.r + 4);
-    this.uD.uBeat.value = this.beat;
+    const beat = Math.exp(-(b - Math.floor(b)) * 4.5);
+    this.U.uStage.value.set(n.X, n.Z, n.d < 60 ? beat : 0, n.r + 4);
+    this.uD.uBeat.value = beat;
     this.dance(p, { x: -e[8], z: -e[10] });
     for (const s of this.signs) {
       const x = near(s.x, p.x), z = near(s.z, p.z), v = Math.hypot(x - p.x, z - p.z) < 90;

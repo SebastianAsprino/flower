@@ -1,12 +1,13 @@
 // Pasto: un parche de briznas instanciado alrededor de la cámara. Al alejarse, las briznas
 // se van retirando y las que quedan se ensanchan, así no hay saltos entre niveles.
 import * as THREE from 'three';
-import { COMMON } from './glsl.js';
-import { heightAt } from './field.js';
-import { mulberry, hash2 } from './noise.js';
+import { COMMON } from './glsl.ts';
+import { heightAt } from './field.ts';
+import { mulberry, hash2 } from './noise.ts';
+import type { Uniforms } from './types.ts';
 
 const CELL = 4;
-const KEEP = (d) => 1 / (1 + Math.pow(d / 7, 1.65));
+const KEEP = (d: number) => 1 / (1 + Math.pow(d / 7, 1.65));
 const RINGS = [{ d: 0, seg: 4 }, { d: 5, seg: 3 }, { d: 12, seg: 2 }, { d: 26, seg: 1 }];
 
 const VERT = /* glsl */ `
@@ -83,16 +84,28 @@ void main(){
   gl_FragColor = vec4(applyFog(c,vW),1.);
 }`;
 
+interface Ring {
+  geo: THREE.InstancedBufferGeometry;
+  ic: THREE.InstancedBufferAttribute;
+  mesh: THREE.Mesh;
+  blades: number;
+  /** Índices que ocupa cada brizna. */
+  per: number;
+}
+
 export class Grass {
-  constructor(U, scene) {
-    this.scene = scene;
+  private readonly mat: THREE.ShaderMaterial;
+  private readonly frustum = new THREE.Frustum();
+  private readonly m = new THREE.Matrix4();
+  private lods: Ring[] = [];
+  private radius = 0;
+  private perM2 = 0;
+
+  constructor(U: Uniforms, private readonly scene: THREE.Scene) {
     this.mat = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, uniforms: U, side: THREE.DoubleSide });
-    this.frustum = new THREE.Frustum();
-    this.m = new THREE.Matrix4();
-    this.lods = [];
   }
 
-  build(perM2) {
+  private build(perM2: number): void {
     const { scene, mat } = this;
     for (const l of this.lods) { scene.remove(l.mesh); l.geo.dispose(); }
     this.perM2 = perM2;
@@ -101,7 +114,7 @@ export class Grass {
     const seeds = Array.from({ length: n }, () => [rng() * CELL, rng() * CELL, rng(), rng()]);
     this.lods = RINGS.map(({ d, seg }) => {
       const count = Math.min(n, Math.ceil(n * KEEP(d) * 1.14));
-      const pos = [], b = [], idx = [];
+      const pos: number[] = [], b: number[] = [], idx: number[] = [];
       for (let i = 0; i < count; i++) {
         const [x, z, s, s2] = seeds[i], f = i / n, base = pos.length / 3;
         for (let j = 0; j < seg; j++) {
@@ -125,12 +138,12 @@ export class Grass {
       const mesh = new THREE.Mesh(geo, mat);
       mesh.frustumCulled = false;
       scene.add(mesh);
-      return { geo, ic, d, mesh, blades: count, per: idx.length / count };
+      return { geo, ic, mesh, blades: count, per: idx.length / count };
     });
   }
 
   /** Alcance en metros y briznas que se dibujan (1 = 200 por m²; más de 1 rehace las mallas). */
-  setQuality(radius, frac) {
+  setQuality(radius: number, frac: number): void {
     this.radius = radius;
     const perM2 = 200 * Math.max(1, frac);
     if (perM2 !== this.perM2) this.build(perM2);
@@ -138,11 +151,11 @@ export class Grass {
     for (const l of this.lods) l.geo.setDrawRange(0, Math.round(l.blades * frac) * l.per);
   }
 
-  update(camera) {
+  update(camera: THREE.Camera): void {
     const p = camera.position, R = this.radius;
     this.m.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     this.frustum.setFromProjectionMatrix(this.m);
-    const vis = [], sph = new THREE.Sphere(undefined, 3.3);
+    const vis: [d: number, lod: number, cx: number, cz: number][] = [], sph = new THREE.Sphere(undefined, 3.3);
     const lift = Math.max(0, p.y - heightAt(p.x, p.z) - 2);
     for (let cz = Math.floor((p.z - R) / CELL); cz <= (p.z + R) / CELL; cz++)
       for (let cx = Math.floor((p.x - R) / CELL); cx <= (p.x + R) / CELL; cx++) {

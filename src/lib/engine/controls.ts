@@ -1,23 +1,29 @@
 // Caminar, agacharse entre las flores o volar como una abeja.
 import * as THREE from 'three';
-import { heightAt, pathZ } from './field.js';
+import { heightAt, pathZ } from './field.ts';
 
 export class Controls {
-  constructor(camera, el) {
-    this.cam = camera;
-    this.el = el;
-    this.keys = new Set();
-    this.yaw = Math.PI / 2 + 0.05;
-    this.pitch = -0.04;
-    this.pos = new THREE.Vector3(0, 0, pathZ(0));
-    this.vel = new THREE.Vector3();
-    this.eye = 1.3;
-    this.fly = false;
-    this.active = false;
-    this.stick = { x: 0, y: 0 };
-    this.bob = 0;
-    this.alt = 0;
-    this.ac = new AbortController();
+  readonly vel = new THREE.Vector3();
+  /** Palanca táctil, de -1 a 1 en cada eje. */
+  stick = { x: 0, y: 0 };
+  fly = false;
+  active = false;
+  /** Solo para depurar: x, y, z, giro e inclinación fijos. */
+  freeze?: [x: number, y: number, z: number, yaw: number, pitch: number];
+
+  private readonly keys = new Set<string>();
+  private readonly pos = new THREE.Vector3(0, 0, pathZ(0));
+  private readonly ac = new AbortController();
+  private yaw = Math.PI / 2 + 0.05;
+  private pitch = -0.04;
+  private tyaw?: number; // hacia dónde va la mirada
+  private tpitch?: number;
+  private drag = false;
+  private eye = 1.3;
+  private bob = 0;
+  private alt = 0;
+
+  constructor(private readonly cam: THREE.PerspectiveCamera, el: HTMLElement) {
     const o = { signal: this.ac.signal };
     addEventListener('keydown', (e) => { if (this.active && !e.ctrlKey && !e.metaKey) { this.keys.add(e.code); if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault(); } }, o);
     addEventListener('keyup', (e) => this.keys.delete(e.code), o);
@@ -30,19 +36,19 @@ export class Controls {
     addEventListener('mouseup', () => (this.drag = false), o);
   }
 
-  look(dx, dy, k) {
+  look(dx: number, dy: number, k: number): void {
     this.tyaw = (this.tyaw ?? this.yaw) - dx * k;
     this.tpitch = Math.max(-1.45, Math.min(1.45, (this.tpitch ?? this.pitch) - dy * k));
   }
 
-  update(dt, time) {
+  update(dt: number, time: number): void {
     if (this.freeze) {
       const [x, y, z, a, b] = this.freeze;
       this.cam.position.set(x, y, z);
       this.cam.rotation.set(b, a, 0, 'YXZ');
       return;
     }
-    const K = this.keys, on = (...c) => c.some((x) => K.has(x));
+    const K = this.keys, on = (...c: string[]) => c.some((x) => K.has(x));
     let f = 0, s = 0, up = 0;
     if (!this.active) {
       // antes de entrar: la cámara pasea sola por el sendero
@@ -79,5 +85,5 @@ export class Controls {
     this.cam.rotation.set(this.pitch, this.yaw, this.fly ? 0 : Math.sin(this.bob) * b * 0.12, 'YXZ');
   }
 
-  dispose() { this.ac.abort(); }
+  dispose(): void { this.ac.abort(); }
 }

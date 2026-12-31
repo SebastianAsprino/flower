@@ -1,5 +1,11 @@
 node_modules
-dist
+/.svelte-kit
+/build
+/dist
 .DS_Store
 *.local
+.env
+.env.*
+!.env.example
+vite.config.ts.timestamp-*
 assets/original

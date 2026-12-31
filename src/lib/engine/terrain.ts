@@ -1,7 +1,8 @@
 // Terreno infinito: una malla que acompaña a la cámara, densa cerca y amplia en el horizonte.
 import * as THREE from 'three';
-import { COMMON } from './glsl.js';
-import { GRASS_COLOR } from './grass.js';
+import { COMMON } from './glsl.ts';
+import { GRASS_COLOR } from './grass.ts';
+import type { Uniforms } from './types.ts';
 
 const VERT = /* glsl */ `
 ${COMMON}
@@ -65,8 +66,8 @@ void main(){
   gl_FragColor = vec4(applyFog(c,vW),1.);
 }`;
 
-export function terrainMesh(n) {
-  const pos = [], idx = [];
+export function terrainMesh(n: number): THREE.BufferGeometry {
+  const pos: number[] = [], idx: number[] = [];
   for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) pos.push((i / n) * 2 - 1, 0, (j / n) * 2 - 1);
   for (let j = 0; j < n; j++)
     for (let i = 0; i < n; i++) {
@@ -79,7 +80,7 @@ export function terrainMesh(n) {
   return g;
 }
 
-export function makeTerrain(U, scene, n) {
+export function makeTerrain(U: Uniforms, scene: THREE.Scene, n: number): THREE.Mesh {
   const g = terrainMesh(n);
   const m = new THREE.Mesh(g, new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, uniforms: U }));
   m.frustumCulled = false;

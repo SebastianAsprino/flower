@@ -1,13 +1,24 @@
 import SONG from '../baile/cancion.mp3';
-import { heightAt } from './field.js';
+import type { Camera } from 'three';
+import { heightAt } from './field.ts';
+import type { LiveGroup } from './show.ts';
 
 // Paisaje sonoro: viento, pájaros de día y grillos de noche sintetizados, y la canción del baile.
 export class Ambience {
-  constructor() {
-    this.on = false;
-  }
+  on = false;
+  // todo lo demás nace en start(): el navegador no deja abrir el audio sin un gesto de la persona
+  private ctx?: AudioContext;
+  private el?: HTMLAudioElement;
+  private master!: GainNode;
+  private wind!: GainNode;
+  private rustle!: GainNode;
+  private crickets!: GainNode;
+  private gain!: GainNode;
+  private cut!: BiquadFilterNode;
+  private pan!: StereoPannerNode;
+  private next = 2; // cuándo canta el próximo pájaro
 
-  start() {
+  private start(): void {
     if (this.ctx) return;
     const c = (this.ctx = new AudioContext()), n = c.sampleRate * 6, b = c.createBuffer(2, n, c.sampleRate);
     for (let ch = 0; ch < 2; ch++) {
@@ -19,7 +30,7 @@ export class Ambience {
     this.master = c.createGain();
     this.master.gain.value = 0;
     this.master.connect(c.destination);
-    const loop = (rate) => { const s = c.createBufferSource(); s.buffer = b; s.loop = true; s.loopEnd = 6 - 4000 / c.sampleRate; s.playbackRate.value = rate; s.start(); return s; };
+    const loop = (rate: number) => { const s = c.createBufferSource(); s.buffer = b; s.loop = true; s.loopEnd = 6 - 4000 / c.sampleRate; s.playbackRate.value = rate; s.start(); return s; };
     const low = c.createBiquadFilter(); low.type = 'lowpass'; low.frequency.value = 420;
     const hi = c.createBiquadFilter(); hi.type = 'bandpass'; hi.frequency.value = 2600; hi.Q.value = 0.4;
     this.wind = c.createGain(); this.wind.gain.value = 0.25;
@@ -38,7 +49,6 @@ export class Ambience {
       o.start(); l.start(); l2.start();
     });
     this.crickets.connect(this.master);
-    this.next = 2;
     // la música nace en el grupo más cercano: distancia -> volumen y brillo, dirección -> estéreo
     this.el = Object.assign(new Audio(SONG), { loop: true, preload: 'auto' });
     this.gain = c.createGain(); this.gain.gain.value = 0;
@@ -47,37 +57,36 @@ export class Ambience {
     c.createMediaElementSource(this.el).connect(this.cut).connect(this.gain).connect(this.pan).connect(this.master);
   }
 
-  toggle(v = !this.on) {
+  toggle(v = !this.on): void {
     this.on = v;
-    if (v) { this.start(); this.ctx.resume(); this.el.play().catch((e) => console.warn('No pude tocar la canción', e)); }
+    if (v) { this.start(); this.ctx!.resume(); this.el!.play().catch((e) => console.warn('No pude tocar la canción', e)); }
     if (this.ctx) this.master.gain.setTargetAtTime(v ? 0.55 : 0, this.ctx.currentTime, 0.6);
   }
 
   /** Segundo de la canción que se está oyendo; null si no suena. */
-  time() {
-    if (!this.on || !this.el || this.el.paused || this.el.readyState < 3) return null;
+  time(): number | null {
+    if (!this.on || !this.ctx || !this.el || this.el.paused || this.el.readyState < 3) return null;
     return Math.max(0, this.el.currentTime - (this.ctx.outputLatency || this.ctx.baseLatency || 0));
   }
 
-  place(cam, groups) {
+  place(cam: Camera, groups: LiveGroup[]): void {
     if (!this.ctx) return;
     const t = this.ctx.currentTime, e = cam.matrixWorld.elements;
-    let best = 0, z = null;
+    let best = 0, z: LiveGroup | null = null;
     for (const g of groups) {
       // un grupo grande se oye fuerte y desde lejos; una sola, bajito y de cerca
       const size = g.stage ? 1 : Math.min(0.85, 0.42 + 0.07 * g.n), reach = g.stage ? 80 : 14 + 3.5 * g.n;
       const up = Math.max(0, cam.position.y - heightAt(g.x, g.z) - 6), k = size * Math.max(0, 1 - Math.max(0, Math.hypot(g.d, up) - g.r - 1) / reach);
       if (k > best) { best = k; z = g; }
     }
-    this.level = best ** 2.2 * 0.62;
-    this.gain.gain.setTargetAtTime(this.level, t, 0.2);
+    this.gain.gain.setTargetAtTime(best ** 2.2 * 0.62, t, 0.2);
     this.cut.frequency.setTargetAtTime(420 * 45 ** best, t, 0.2);
     const x = z ? z.X - cam.position.x : 0, y = z ? z.Z - cam.position.z : 1, l = Math.hypot(x, y) || 1;
     this.pan.pan.setTargetAtTime(((e[0] * x + e[2] * y) / l) * 0.6 * Math.min(1, l / 6), t, 0.3);
   }
 
-  bird() {
-    const c = this.ctx, t0 = c.currentTime + 0.05, p = c.createStereoPanner(), g = c.createGain(), base = 2300 + Math.random() * 1900, n = 2 + Math.floor(Math.random() * 5);
+  private bird(c: AudioContext): void {
+    const t0 = c.currentTime + 0.05, p = c.createStereoPanner(), g = c.createGain(), base = 2300 + Math.random() * 1900, n = 2 + Math.floor(Math.random() * 5);
     p.pan.value = Math.random() * 1.6 - 0.8;
     g.gain.value = 0.02 + Math.random() * 0.035;
     g.connect(p).connect(this.master);
@@ -92,12 +101,12 @@ export class Ambience {
     }
   }
 
-  update(time, night, speed) {
-    if (!this.on) return;
+  update(time: number, night: number, speed: number): void {
+    if (!this.on || !this.ctx) return;
     const t = this.ctx.currentTime, gust = 0.5 + 0.5 * Math.sin(time * 0.23) * Math.sin(time * 0.11 + 1);
     this.wind.gain.setTargetAtTime(0.16 + 0.26 * gust, t, 0.8);
     this.rustle.gain.setTargetAtTime(0.03 + 0.09 * gust + Math.min(speed, 5) * 0.035, t, 0.25);
     this.crickets.gain.setTargetAtTime(night * 0.022, t, 1.5);
-    if (time > this.next) { this.next = time + 1.2 + Math.random() * 5; if (night < 0.4) this.bird(); }
+    if (time > this.next) { this.next = time + 1.2 + Math.random() * 5; if (night < 0.4) this.bird(this.ctx); }
   }
 }

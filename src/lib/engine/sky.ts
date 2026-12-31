@@ -1,17 +1,19 @@
 // Atmósfera: dispersión de Rayleigh, Mie y ozono integrada sobre la curvatura del planeta.
 // El mismo cálculo corre en la GPU (cielo y niebla) y en la CPU (color del sol y luz ambiente).
 import * as THREE from 'three';
-import { COMMON } from './glsl.js';
+import { COMMON } from './glsl.ts';
+import type { Uniforms } from './types.ts';
 
 const E_SUN = 20, RG = 6360, RT = 6460;
 const BR = [5.802e-3, 13.558e-3, 33.1e-3], BMS = 3.996e-3, BME = 4.44e-3, BO = [0.65e-3, 1.881e-3, 0.085e-3];
 const V3 = THREE.Vector3;
+type RGB = [r: number, g: number, b: number];
 
-const exitDist = (r, mu, R) => -r * mu + Math.sqrt(Math.max(0, r * r * (mu * mu - 1) + R * R));
-const hitsGround = (r, mu) => mu < 0 && r * r * (mu * mu - 1) + RG * RG >= 0;
+const exitDist = (r: number, mu: number, R: number) => -r * mu + Math.sqrt(Math.max(0, r * r * (mu * mu - 1) + R * R));
+const hitsGround = (r: number, mu: number) => mu < 0 && r * r * (mu * mu - 1) + RG * RG >= 0;
 
-function tau(r, mu, n = 10) {
-  const D = exitDist(r, mu, RT), o = [0, 0, 0];
+function tau(r: number, mu: number, n = 10): RGB {
+  const D = exitDist(r, mu, RT), o: RGB = [0, 0, 0];
   for (let i = 0; i < n; i++) {
     const a = (i / n) ** 2, b = ((i + 1) / n) ** 2, t = ((a + b) / 2) * D, dt = (b - a) * D;
     const h = Math.sqrt(r * r + t * t + 2 * r * t * mu) - RG;
@@ -20,15 +22,16 @@ function tau(r, mu, n = 10) {
   }
   return o;
 }
-function sunT(r, mu) {
+function sunT(r: number, mu: number): RGB {
   if (hitsGround(r, mu)) return [0, 0, 0];
-  return tau(r, mu).map((x) => Math.exp(-x));
+  const [x, y, z] = tau(r, mu);
+  return [Math.exp(-x), Math.exp(-y), Math.exp(-z)];
 }
-function radiance(d, s, E) {
+function radiance(d: THREE.Vector3, s: THREE.Vector3, E: number): THREE.Vector3 {
   const r0 = RG + 0.05, mu = Math.max(d.y, 0.01), D = exitDist(r0, mu, RT), n = 14, c = d.dot(s);
   const pr = (3 / (16 * Math.PI)) * (1 + c * c), g = 0.76;
   const pm = ((3 / (8 * Math.PI)) * (1 - g * g) * (1 + c * c)) / ((2 + g * g) * Math.pow(1 + g * g - 2 * g * c, 1.5));
-  const od = [0, 0, 0], L = [0, 0, 0];
+  const od: RGB = [0, 0, 0], L: RGB = [0, 0, 0];
   for (let i = 0; i < n; i++) {
     const a = (i / n) ** 2, b = ((i + 1) / n) ** 2, t = ((a + b) / 2) * D, dt = (b - a) * D;
     const r = Math.sqrt(r0 * r0 + t * t + 2 * r0 * t * mu), h = r - RG;
@@ -167,23 +170,28 @@ void main(){
 const smooth = THREE.MathUtils.smoothstep, lerp = THREE.MathUtils.lerp;
 
 export class Sky {
-  constructor(U, scene) {
-    this.U = U;
-    this.rt = new THREE.WebGLRenderTarget(256, 128, { type: THREE.HalfFloatType, depthBuffer: false });
+  exposure = 1;
+
+  private readonly rt = new THREE.WebGLRenderTarget(256, 128, { type: THREE.HalfFloatType, depthBuffer: false });
+  private readonly u = {
+    uSunReal: { value: new V3(0, 1, 0) }, uMoonReal: { value: new V3(0, 1, 0) },
+    uCloud: { value: 0.45 }, uMoonGlow: { value: 0 },
+  };
+  private readonly uMoonE = { value: 0 };
+  private readonly quad: THREE.Mesh;
+  private readonly cam = new THREE.OrthographicCamera();
+  private hour = -1;
+
+  constructor(private readonly U: Uniforms, scene: THREE.Scene) {
     this.rt.texture.wrapS = THREE.RepeatWrapping;
     U.uSky.value = this.rt.texture;
-    this.u = {
-      uSunReal: { value: new V3(0, 1, 0) }, uMoonReal: { value: new V3(0, 1, 0) },
-      uCloud: { value: 0.45 }, uMoonGlow: { value: 0 },
-    };
-    this.lut = new THREE.ShaderMaterial({
+    const lut = new THREE.ShaderMaterial({
       vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.,1.); }',
       fragmentShader: LUT_FRAG, depthTest: false, depthWrite: false,
-      uniforms: { uSun: this.u.uSunReal, uMoon: this.u.uMoonReal, uMoonE: { value: 0 } },
+      uniforms: { uSun: this.u.uSunReal, uMoon: this.u.uMoonReal, uMoonE: this.uMoonE },
     });
-    this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.lut);
+    this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), lut);
     this.quad.frustumCulled = false;
-    this.cam = new THREE.OrthographicCamera();
     const dome = new THREE.Mesh(
       new THREE.PlaneGeometry(2, 2),
       new THREE.ShaderMaterial({
@@ -196,11 +204,10 @@ export class Sky {
     dome.frustumCulled = false;
     dome.renderOrder = 10; // al final: solo pinta donde no hay nada
     scene.add(dome);
-    this.hour = -1;
   }
 
   /** hora 0–24. El sol se pone hacia -x, donde está el árbol grande. */
-  set(hour, renderer) {
+  set(hour: number, renderer: THREE.WebGLRenderer): void {
     if (Math.abs(hour - this.hour) < 1e-4) return;
     this.hour = hour;
     const U = this.U, a = ((hour - 6) / 12) * Math.PI;
@@ -212,7 +219,7 @@ export class Sky {
 
     const day = smooth(sun.y, -0.10, 0.02), night = 1 - smooth(sun.y, -0.24, -0.06);
     const moonE = 0.5 * night * smooth(moon.y, -0.02, 0.1);
-    this.lut.uniforms.uMoonE.value = moonE;
+    this.uMoonE.value = moonE;
     U.uNight.value = night;
     this.u.uMoonGlow.value = night * smooth(moon.y, -0.03, 0.05);
 
@@ -227,7 +234,7 @@ export class Sky {
       col.set(mT[0] * 0.70, mT[1] * 0.86, mT[2] * 1.2).multiplyScalar((moonE * 5.5) / Math.PI);
     }
 
-    const at = (x, y, z) => {
+    const at = (x: number, y: number, z: number) => {
       const d = new V3(x, y, z).normalize();
       return radiance(d, sun, E_SUN).add(radiance(d, moon, moonE).multiply(new V3(0.62, 0.8, 1.25))).add(new V3(0.0011, 0.0016, 0.003));
     };
@@ -237,7 +244,7 @@ export class Sky {
     const amb = U.uAmbSky.value;
     U.uAmbGround.value.copy(amb).multiplyScalar(0.55).add(col.clone().multiplyScalar(0.5 * Math.max(0.1, dir.y))).multiply(new V3(0.16, 0.19, 0.075));
 
-    const lum = (c) => c.x * 0.2126 + c.y * 0.7152 + c.z * 0.0722;
+    const lum = (c: THREE.Vector3) => c.x * 0.2126 + c.y * 0.7152 + c.z * 0.0722;
     const L = lum(amb) * 0.55 + lum(col) * (0.10 + 0.25 * dir.y);
     this.exposure = (0.47 / Math.pow(L + 0.004, 0.66)) * lerp(1, 0.92, night);
     U.uFog.value = lerp(0.0011, 0.0019, 1 - day);
@@ -245,7 +252,6 @@ export class Sky {
     U.uCloudSh.value = 0.75;
     U.uCodeGain.value = 0.85 / this.exposure;
 
-    this.quad.material = this.lut;
     const prev = renderer.getRenderTarget();
     renderer.setRenderTarget(this.rt);
     renderer.render(this.quad, this.cam);

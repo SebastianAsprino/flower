@@ -1,15 +1,16 @@
 // Cerezos: ramas recursivas y racimos de flores dibujados en un canvas al arrancar.
 import * as THREE from 'three';
-import { COMMON } from './glsl.js';
-import { TREES, TILE, heightAt } from './field.js';
-import { mulberry, lerp } from './noise.js';
+import { COMMON } from './glsl.ts';
+import { TREES, TILE, heightAt, type Tree } from './field.ts';
+import { mulberry, lerp } from './noise.ts';
+import type { Uniforms } from './types.ts';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 
-function blossomTexture() {
+function blossomTexture(): THREE.DataTexture {
   const N = 512, c = document.createElement('canvas'), rng = mulberry(31);
   c.width = c.height = N;
-  const g = c.getContext('2d');
+  const g = c.getContext('2d')!;
   g.translate(N / 2, N / 2);
   g.strokeStyle = '#3a2a24';
   g.lineCap = 'round';
@@ -18,7 +19,7 @@ function blossomTexture() {
     g.lineWidth = 3 + rng() * 4;
     g.beginPath(); g.moveTo(0, 0); g.quadraticCurveTo(Math.cos(a + 0.5) * r * 0.5, Math.sin(a + 0.5) * r * 0.5, Math.cos(a) * r, Math.sin(a) * r); g.stroke();
   }
-  const leaf = (x, y, a, s) => {
+  const leaf = (x: number, y: number, a: number, s: number) => {
     g.save(); g.translate(x, y); g.rotate(a);
     g.fillStyle = rng() < 0.5 ? '#6f7a3a' : '#8a6a45';
     g.beginPath(); g.moveTo(0, 0); g.quadraticCurveTo(s * 0.5, -s * 0.34, s, 0); g.quadraticCurveTo(s * 0.5, s * 0.34, 0, 0); g.fill();
@@ -29,7 +30,7 @@ function blossomTexture() {
   flowers.forEach(([a, r, k], n) => {
     const depth = n / flowers.length, s = 21 + k * 11, sh = lerp(0.62, 1, depth);
     g.save(); g.translate(Math.cos(a) * r, Math.sin(a) * r); g.rotate(rng() * 6.28); g.scale(1, 0.62 + 0.38 * rng());
-    const col = (R, G, B) => `rgb(${(R * sh) | 0},${(G * sh) | 0},${(B * sh) | 0})`;
+    const col = (R: number, G: number, B: number) => `rgb(${(R * sh) | 0},${(G * sh) | 0},${(B * sh) | 0})`;
     for (let p = 0; p < 5; p++) {
       g.save(); g.rotate((p * Math.PI * 2) / 5 + rng() * 0.12);
       const gr = g.createLinearGradient(0, 0, s, 0);
@@ -56,13 +57,19 @@ function blossomTexture() {
   return t;
 }
 
-function growTree(seed) {
-  const rng = mulberry(seed), W = { p: [], n: [], uv: [], i: [] }, tips = [];
-  const end0 = (pts) => pts[pts.length - 1][0];
-  const branch = (p, d, r, len, depth, cluster) => {
+/** Un cerezo ya crecido: madera, hojas de cerca y de lejos, y el centro y radio de su copa. */
+interface Grown { wood: THREE.BufferGeometry; near: THREE.BufferGeometry; far: THREE.BufferGeometry; c: THREE.Vector3; rad: number }
+type Buffers = { p: number[]; n: number[]; uv: number[]; i: number[] };
+type Tramo = [punto: THREE.Vector3, direccion: THREE.Vector3];
+
+function growTree(seed: number): Grown {
+  const rng = mulberry(seed), W: Buffers = { p: [], n: [], uv: [], i: [] };
+  const tips: [punta: THREE.Vector3, racimo: THREE.Vector3][] = [];
+  const end0 = (pts: Tramo[]) => pts[pts.length - 1][0];
+  const branch = (p: THREE.Vector3, d: THREE.Vector3, r: number, len: number, depth: number, cluster = p) => {
     const segs = depth < 2 ? 6 : 3, sides = depth < 2 ? 11 : depth < 4 ? 6 : 4;
-    const base = W.p.length / 3, pts = [];
-    let q = p.clone(), dir = d.clone();
+    const base = W.p.length / 3, pts: Tramo[] = [];
+    const q = p.clone(), dir = d.clone();
     const r1 = r * (depth ? 0.62 : 0.66);
     for (let s = 0; s <= segs; s++) {
       const f = s / segs, side = V(1, 0, 0).cross(dir).normalize(), up = dir.clone().cross(side);
@@ -107,8 +114,8 @@ function growTree(seed) {
   c.divideScalar(tips.length);
   let rad = 0;
   tips.forEach(([t]) => (rad = Math.max(rad, t.distanceTo(c))));
-  const cards = (count, size) => {
-    const L = { p: [], n: [], uv: [], a: [], i: [] };
+  const cards = (count: number, size: number) => {
+    const L: Buffers & { a: number[] } = { p: [], n: [], uv: [], a: [], i: [] };
     for (let k = 0; k < count; k++) {
       const [t, cl] = tips[Math.floor(rng() * tips.length)], o = V(rng() - 0.5, rng() - 0.5, rng() - 0.5).multiplyScalar(0.55).add(t);
       const s = size * lerp(0.7, 1.25, rng());
@@ -139,7 +146,7 @@ function growTree(seed) {
 const HEAD = /* glsl */ `
 ${COMMON}
 varying vec3 vW, vN; varying vec2 vUv; varying vec2 vA; varying float vSh;`;
-const VERT = (leaf) => /* glsl */ `${HEAD}
+const VERT = (leaf: boolean) => /* glsl */ `${HEAD}
 ${leaf ? 'attribute vec2 aA;' : ''}
 void main(){
   vec4 w = modelMatrix*vec4(position,1.); vec3 o = modelMatrix[3].xyz;
@@ -179,27 +186,34 @@ void main(){
   gl_FragColor=vec4(applyFog(c,vW),1.);
 }`;
 
+/** Una de las cuatro copias periódicas de un cerezo, con sus mallas. */
+interface Copy {
+  t: Tree; g: Grown; s: number; ox: number; oz: number;
+  wood: THREE.Mesh; near: THREE.Mesh; far: THREE.Mesh; sh: [leaf: THREE.Mesh, wood: THREE.Mesh];
+}
+
 export class Trees {
-  constructor(U, scene, shadowScene) {
-    this.U = U;
+  /** Hasta cuántos metros un árbol lleva todas sus hojas. */
+  near = 75;
+  private readonly items: Copy[] = [];
+
+  constructor(private readonly U: Uniforms, scene: THREE.Scene, shadowScene: THREE.Scene) {
     const uni = { ...U, uB: { value: blossomTexture() } };
     const leafM = new THREE.ShaderMaterial({ vertexShader: VERT(true), fragmentShader: LEAF, uniforms: uni, side: THREE.DoubleSide });
     const woodM = new THREE.ShaderMaterial({ vertexShader: VERT(false), fragmentShader: WOOD, uniforms: uni });
     const shLeaf = new THREE.ShaderMaterial({ vertexShader: VERT(true), fragmentShader: 'varying vec2 vUv; uniform sampler2D uB; void main(){ if(texture(uB,vUv).a<.5) discard; gl_FragColor=vec4(1.); }', uniforms: uni, side: THREE.DoubleSide });
     const shWood = new THREE.ShaderMaterial({ vertexShader: VERT(false), fragmentShader: 'void main(){ gl_FragColor=vec4(1.); }', uniforms: uni });
-    this.near = 75;
-    this.items = [];
     for (const t of TREES) {
       const g = growTree(t.seed), s = t.s * 1.12;
       for (const [ox, oz] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
-        const mk = (geo, mat, sc) => { const m = new THREE.Mesh(geo, mat); m.scale.setScalar(s); sc.add(m); return m; };
+        const mk = (geo: THREE.BufferGeometry, mat: THREE.Material, sc: THREE.Scene) => { const m = new THREE.Mesh(geo, mat); m.scale.setScalar(s); sc.add(m); return m; };
         this.items.push({ t, g, s, ox, oz, wood: mk(g.wood, woodM, scene), near: mk(g.near, leafM, scene), far: mk(g.far, leafM, scene), sh: [mk(g.near, shLeaf, shadowScene), mk(g.wood, shWood, shadowScene)] });
       }
     }
   }
 
-  update(p) {
-    const near = [];
+  update(p: THREE.Vector3): void {
+    const near: [d: number, x: number, y: number, z: number, r: number][] = [];
     for (const i of this.items) {
       // las cuatro copias periódicas más cercanas
       const kx = Math.floor((p.x - i.t.x) / TILE) + i.ox, kz = Math.floor((p.z - i.t.z) / TILE) + i.oz;

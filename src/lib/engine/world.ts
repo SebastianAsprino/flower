@@ -1,30 +1,98 @@
 import * as THREE from 'three';
-import { SPECIES, buildField, buildNoiseTexture, heightAt, pathZ } from './field.js';
-import { Sky } from './sky.js';
-import { Flowers } from './flowers.js';
-import { Grass } from './grass.js';
-import { makeTerrain, terrainMesh } from './terrain.js';
-import { makeCodeTexture } from './codetex.js';
-import { Trees } from './trees.js';
-import { makeParticles } from './particles.js';
-import { Ambience } from './audio.js';
-import { Show } from './show.js';
-import { Post } from './post.js';
-import { Controls } from './controls.js';
-import { PERFILES, arrancando, recordar } from './quality.js';
+import { buildField, buildNoiseTexture, heightAt, pathZ } from './field.ts';
+import { Sky } from './sky.ts';
+import { Flowers } from './flowers.ts';
+import { Grass } from './grass.ts';
+import { makeTerrain, terrainMesh } from './terrain.ts';
+import { makeCodeTexture } from './codetex.ts';
+import { Trees } from './trees.ts';
+import { makeParticles } from './particles.ts';
+import { Ambience } from './audio.ts';
+import { Show } from './show.ts';
+import { Post } from './post.ts';
+import { Controls } from './controls.ts';
+import { PERFILES, arrancando, recordar, type Eleccion } from './quality.ts';
+import { SPECIES } from './species.ts';
+import type { Uniforms } from './types.ts';
 
-const u = (value) => ({ value });
+const u = <T>(value: T): THREE.IUniform<T> => ({ value });
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 
-const respiro = () => new Promise((ok) => setTimeout(ok)); // deja pintar a la página entre pasos
+const respiro = () => new Promise<void>((ok) => setTimeout(ok)); // deja pintar a la página entre pasos
+
+/** Cuenta cómo va la carga: qué se está haciendo y cuánto falta, de 0 a 1. */
+export type Paso = (texto: string, avance: number) => void;
+/** Avisa que se cayó la GPU, con qué perfil, y si fue recién arrancado. */
+export type AlCaer = (nivel: number, pronto: boolean) => void;
+
+/** Mediciones del ajuste automático. */
+interface Auto {
+  ms: number[];
+  sum: number;
+  /** Tandas que faltan antes de volver a decidir. */
+  wait: number;
+  /** Tandas seguidas con holgura, y cuántas hacen falta para subir. */
+  calm: number;
+  hold: number;
+  /** Ya se marcó que el arranque salió bien. */
+  sano: boolean;
+}
+const nuevoAuto = (): Auto => ({ ms: [], sum: 0, wait: 1, calm: 0, hold: 4, sano: false });
 
 export class World {
+  /** Cambió el perfil, por el ajuste automático o a pedido. */
+  alCambiar?: (nivel: number) => void;
+  nivel: number;
+  fijo: boolean;
+  recomendado: number;
+  /** El perfil se está cambiando y la imagen queda quieta. */
+  cambiando = false;
+  hourTarget = 17.66;
+  /** Apertura del desenfoque de lente. */
+  aperture = 0.11;
+
+  // todo esto lo arma build(), por partes: crear() no entrega el mundo hasta que está completo
+  U!: Uniforms;
+  camera!: THREE.PerspectiveCamera;
+  sky!: Sky;
+  flowers!: Flowers;
+  audio!: Ambience;
+  controls!: Controls;
+  private renderer!: THREE.WebGLRenderer;
+  private scene!: THREE.Scene;
+  private shadowScene!: THREE.Scene;
+  private shadowCam!: THREE.OrthographicCamera;
+  private shadowRT?: THREE.WebGLRenderTarget;
+  private grass!: Grass;
+  private trees!: Trees;
+  private terrain!: THREE.Mesh;
+  private show!: Show;
+  private post!: Post;
+
+  private raf = 0;
+  private muerto = false;
+  private oculta = false; // la pestaña
+  private time = 0;
+  private desde = 0; // segundo en que entró el perfil actual
+  private hour = 17.66;
+  private scale = 1;
+  private malla?: number;
+  private lite?: boolean;
+  private auto = nuevoAuto();
+  private readonly code = { on: false, r: 0 };
+  private readonly onresize = () => this.resize();
+
+  private constructor({ nivel, fijo, recomendado }: Eleccion, private readonly alCaer: AlCaer) {
+    this.nivel = nivel;
+    this.fijo = fijo;
+    this.recomendado = recomendado;
+  }
+
   /** Arma el mundo por partes para no congelar la página. `paso(texto, avance)` cuenta cómo va. */
-  static async crear(canvas, { nivel, fijo, recomendado }, paso, alCaer) {
-    const w = new World();
-    arrancando(nivel);
+  static async crear(canvas: HTMLCanvasElement, eleccion: Eleccion, paso: Paso, alCaer: AlCaer): Promise<World> {
+    const w = new World(eleccion, alCaer);
+    arrancando(eleccion.nivel);
     addEventListener('pagehide', () => arrancando(null)); // irse por las buenas no es una caída
-    Object.assign(w, { nivel, fijo, recomendado, alCaer, desde: 0 });
     try {
       await w.build(canvas, paso);
     } catch (e) {
@@ -34,7 +102,7 @@ export class World {
     return w;
   }
 
-  async build(canvas, paso) {
+  private async build(canvas: HTMLCanvasElement, paso: Paso): Promise<void> {
     const nivel = this.nivel, P = PERFILES[nivel];
     const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', depth: false, stencil: false }));
     r.autoClear = false;
@@ -43,7 +111,7 @@ export class World {
     r.outputColorSpace = THREE.LinearSRGBColorSpace; // el post hace su propio revelado
 
     // si la GPU se cae, se avisa en vez de quedar en blanco
-    canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); if (!this.muerto) { cancelAnimationFrame(this.raf); this.muerto = true; this.alCaer(this.nivel, (this.time ?? 0) - this.desde < 90); } });
+    canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); if (!this.muerto) { cancelAnimationFrame(this.raf); this.muerto = true; this.alCaer(this.nivel, this.time - this.desde < 90); } });
     paso('Levantando el terreno', 0.05);
     await respiro();
     const maps = buildField();
@@ -55,8 +123,8 @@ export class World {
       uCam: u(V()), uPlayer: u(V(0, -99, 0)), uSunDir: u(V(0, 1, 0)), uSunCol: u(V(1, 1, 1)),
       uAmbSky: u(V()), uAmbSun: u(V()), uAmbGround: u(V()), uStage: u(new THREE.Vector4(0, 9999, 0, 0)), uCode: u(new THREE.Vector4(0, 0, 0, 0)), uCodeGain: u(1),
       uTrees: u([0, 1, 2, 3].map(() => new THREE.Vector4(0, -999, 0, 1))),
-      uNoise: u(buildNoiseTexture()), uSky: u(null), uHeight: u(maps.height), uField: u(maps.field), uTint: u(maps.tint),
-      uCodeTex: u(makeCodeTexture(P.lite ? 1024 : 2048)), uReach: u(new THREE.Vector4()), uShadow: u(null), uShadowMat: u(new THREE.Matrix4()),
+      uNoise: u(buildNoiseTexture()), uSky: u<THREE.Texture | null>(null), uHeight: u(maps.height), uField: u(maps.field), uTint: u(maps.tint),
+      uCodeTex: u(makeCodeTexture(P.lite ? 1024 : 2048)), uReach: u(new THREE.Vector4()), uShadow: u<THREE.DepthTexture | null>(null), uShadowMat: u(new THREE.Matrix4()),
     });
 
     this.scene = new THREE.Scene();
@@ -78,14 +146,9 @@ export class World {
     this.audio = new Ambience();
     this.post = new Post(U);
     this.controls = new Controls(this.camera, canvas);
-    this.hour = this.hourTarget = 17.66;
-    this.time = 0;
-    this.auto = { ms: [], wait: 1, calm: 0 };
-    this.code = { on: false, r: 0 };
     this.restore();
     await this.show.ready; // los carteles también reciben el perfil
     this.setQuality();
-    this.onresize = () => this.resize();
     addEventListener('resize', this.onresize);
     await this.warm((k) => paso('Preparando la luz', 0.45 + 0.45 * k));
     paso('Midiendo tu equipo', 0.93);
@@ -101,8 +164,8 @@ export class World {
   }
 
   /** Milisegundos reales por cuadro, esperando a la GPU. */
-  clock() {
-    const gl = this.renderer.getContext(), px = new Uint8Array(4), t = [];
+  private clock(): number {
+    const gl = this.renderer.getContext(), px = new Uint8Array(4), t: number[] = [];
     for (let i = 0; i < 4 && (i < 2 || t[i - 1] < 400); i++) {
       const a = performance.now();
       this.frame(0.016);
@@ -112,9 +175,9 @@ export class World {
     return Math.min(...t);
   }
 
-  shadowMap(lado, m) {
+  private shadowMap(lado: number, m: number): void {
     if (this.shadowRT?.width !== lado) {
-      this.shadowRT?.depthTexture.dispose();
+      this.shadowRT?.depthTexture?.dispose();
       this.shadowRT?.dispose();
       const t = new THREE.DepthTexture(lado, lado, THREE.UnsignedIntType);
       t.compareFunction = THREE.LessEqualCompare;
@@ -122,11 +185,12 @@ export class World {
       this.shadowRT = new THREE.WebGLRenderTarget(lado, lado, { depthTexture: t });
       this.U.uShadow.value = t;
     }
-    Object.assign(this.shadowCam, { left: -m, right: m, top: m, bottom: -m, near: 1, far: 160 }).updateProjectionMatrix();
+    Object.assign(this.shadowCam, { left: -m, right: m, top: m, bottom: -m, near: 1, far: 160 });
+    this.shadowCam.updateProjectionMatrix();
   }
 
   /** Aplica el perfil actual a todo el mundo. */
-  setQuality() {
+  private setQuality(): void {
     const P = PERFILES[this.nivel];
     this.scale = P.escala[1];
     const lado = P.sombra ?? 1536, m = P.cobertura ?? 15;
@@ -143,26 +207,29 @@ export class World {
     }
     if (this.lite !== P.lite) {
       this.lite = P.lite;
-      this.scene.traverse(({ material: m }) => {
-        if (!m) return;
-        for (const q of [m].flat()) { q.defines = { ...q.defines, LITE: 1 }; if (!P.lite) delete q.defines.LITE; q.needsUpdate = true; }
+      this.scene.traverse((o) => {
+        if (!(o instanceof THREE.Mesh)) return;
+        for (const q of [o.material].flat() as THREE.ShaderMaterial[]) { q.defines = { ...q.defines, LITE: 1 }; if (!P.lite) delete q.defines.LITE; q.needsUpdate = true; }
       });
     }
     this.resize();
   }
 
   /** Compila los shaders en paralelo, sin congelar la página. */
-  async warm(avance) {
-    const r = this.renderer, jobs = [], cam = this.camera;
-    const add = (o, c, s, rt) => { r.setRenderTarget(rt); jobs.push(r.compileAsync(o, c, s)); };
+  private async warm(avance?: (k: number) => void): Promise<void> {
+    const r = this.renderer, jobs: Promise<unknown>[] = [], cam = this.camera;
+    const add = (o: THREE.Object3D, c: THREE.Camera, s: THREE.Object3D, rt: THREE.WebGLRenderTarget | null) => {
+      r.setRenderTarget(rt);
+      jobs.push(r.compileAsync(o, c, s as THREE.Scene)); // los tipos piden una escena, pero sirve cualquier objeto
+    };
     for (const m of [...this.scene.children]) if (!m.userData.off) add(m, cam, this.scene, this.post.main);
-    if (!this.lite) for (const m of this.shadowScene.children) add(m, this.shadowCam, this.shadowScene, this.shadowRT);
+    if (!this.lite) for (const m of this.shadowScene.children) add(m, this.shadowCam, this.shadowScene, this.shadowRT!);
     for (const [mat, rt] of this.post.used) { this.post.quad.material = mat; add(this.post.quad, this.post.cam, this.post.quad, rt); }
     let n = 0;
     await Promise.all(jobs.map((j) => j.then(() => avance?.(++n / jobs.length))));
   }
 
-  async setLevel(n) {
+  private async setLevel(n: number): Promise<void> {
     if (n === this.nivel || this.cambiando) return;
     this.cambiando = true; // la imagen queda quieta mientras se preparan los shaders nuevos
     const lite = this.lite;
@@ -170,19 +237,19 @@ export class World {
     this.desde = this.time;
     this.setQuality();
     if (lite !== this.lite || !lite) await this.warm();
-    this.auto = { ms: [], wait: 1, calm: 0 };
+    this.auto = nuevoAuto();
     this.cambiando = false;
     this.alCambiar?.(n);
   }
 
   /** Elección de la persona: un perfil fijo, o null para volver a automático. */
-  pedir(n) {
+  pedir(n: number | null): Promise<void> {
     this.fijo = n !== null;
     recordar(n ?? PERFILES.length - 1, this.fijo);
     return this.setLevel(n ?? this.recomendado);
   }
 
-  resize() {
+  private resize(): void {
     const w = innerWidth, h = innerHeight, dpr = Math.min(devicePixelRatio, PERFILES[this.nivel].dpr);
     // en los perfiles livianos el lienzo es chico y lo agranda el navegador, que sale gratis
     this.renderer.setPixelRatio(this.lite ? dpr * this.scale : dpr);
@@ -195,8 +262,8 @@ export class World {
     this.U.uPix.value = (2 * Math.tan((this.camera.fov * Math.PI) / 360)) / H;
   }
 
-  shadows() {
-    const k = this.shadowCam.right * 0.6;
+  private shadows(): void {
+    const rt = this.shadowRT!, k = this.shadowCam.right * 0.6;
     const c = this.camera.position, d = this.U.uSunDir.value, s = this.shadowCam, f = this.camera.getWorldDirection(V());
     const ctr = V(c.x + f.x * k, 0, c.z + f.z * k);
     ctr.y = heightAt(ctr.x, ctr.z);
@@ -204,18 +271,18 @@ export class World {
     s.lookAt(ctr);
     s.updateMatrixWorld();
     // anclar a la grilla de texeles para que las sombras no tiemblen al caminar
-    const q = (2 * s.right) / this.shadowRT.width, inv = s.matrixWorldInverse, o = V().applyMatrix4(inv);
+    const q = (2 * s.right) / rt.width, inv = s.matrixWorldInverse, o = V().applyMatrix4(inv);
     const dx = o.x - Math.round(o.x / q) * q, dy = o.y - Math.round(o.y / q) * q;
     s.position.add(V(dx, dy, 0).applyQuaternion(s.quaternion));
     s.updateMatrixWorld();
     this.U.uShadowMat.value.makeTranslation(0.5, 0.5, 0.5).scale(V(0.5, 0.5, 0.5)).multiply(s.projectionMatrix).multiply(s.matrixWorldInverse);
     const r = this.renderer;
-    r.setRenderTarget(this.shadowRT);
+    r.setRenderTarget(rt);
     r.clear();
     r.render(this.shadowScene, s);
   }
 
-  frame(dt) {
+  private frame(dt: number): void {
     dt = Math.min(dt, 0.1);
     this.time += dt;
     const U = this.U, r = this.renderer, cam = this.camera;
@@ -244,7 +311,7 @@ export class World {
     U.uCode.value.w = c.r > 0 ? 1 : 0;
   }
 
-  toggleCode() {
+  toggleCode(): boolean {
     const p = this.camera.position, c = this.code;
     c.on = !c.on;
     if (c.r === 0 || c.r === 140) this.U.uCode.value.set(p.x, p.z, c.r, 1);
@@ -252,11 +319,11 @@ export class World {
   }
 
   /** Ajusta la resolución interna y, si no basta, el perfil, para sostener la fluidez. */
-  adapt(dt) {
+  private adapt(dt: number): void {
     const a = this.auto, P = PERFILES[this.nivel], [lo, , hi] = P.escala;
     if (document.hidden || this.oculta) { this.oculta = document.hidden; a.ms.length = 0; return; }
     a.ms.push(dt * 1000);
-    a.sum = (a.sum ?? 0) + dt;
+    a.sum += dt;
     // en una máquina muy lenta 40 cuadros son una eternidad: con 4 lentos ya se sabe
     if (a.ms.length < 40 && !(a.sum > 1.5 && a.ms.length >= 4)) return;
     const ms = a.ms.sort((x, y) => x - y)[a.ms.length >> 1]; // la mediana ignora tirones sueltos
@@ -264,14 +331,14 @@ export class World {
     if (!a.sano && this.time > 4) { a.sano = true; arrancando(null); }
     if (a.wait-- > 0) return;
     if (ms > P.ms) {
-      a.calm = 0; a.hold = Math.min(60, (a.hold ?? 4) * 2);
+      a.calm = 0; a.hold = Math.min(60, a.hold * 2);
       const puede = this.nivel && !this.fijo && ms > Math.max(36, P.ms); // perder detalle solo si baja de ~28 fps
       if (this.scale > lo + 0.01 && !(puede && ms > P.ms * 4)) { // lentísimo: directo al perfil de abajo
         this.scale = Math.max(lo, this.scale * (ms > P.ms * 2 ? 0.7 : ms > P.ms * 1.5 ? 0.82 : 0.92));
         this.resize();
       } else if (puede) { recordar(this.nivel - 1); this.setLevel((this.recomendado = this.nivel - 1)); }
       a.wait = 1;
-    } else if (ms < P.ms * 0.77 && ++a.calm > (a.hold ?? 4)) {
+    } else if (ms < P.ms * 0.77 && ++a.calm > a.hold) {
       a.calm = 0; a.wait = 1;
       if (this.scale < hi) { this.scale = Math.min(hi, this.scale + 0.07); this.resize(); }
       else if (!this.fijo) recordar(Math.min(PERFILES.length - 1, this.nivel + 1)); // sobra: la próxima visita prueba uno más
@@ -279,7 +346,7 @@ export class World {
   }
 
   /** Siembra una mata donde estás mirando. */
-  plant(species) {
+  plant(species: number): boolean {
     const o = this.camera.position, d = this.camera.getWorldDirection(V());
     const flat = Math.hypot(d.x, d.z) || 1;
     for (let t = 0.3; t <= 9; t += 0.08) {
@@ -299,23 +366,23 @@ export class World {
     return false;
   }
 
-  save() {
+  private save(): void {
     const P = this.flowers.planted, out = P.map((L) => { const cut = L.slice(-8 * 600); return cut.map((v, i) => (i % 8 === 7 ? -1 : +v.toFixed(3))); });
     try { localStorage.setItem('flower:siembra', JSON.stringify(out)); } catch { /* sin almacenamiento: la siembra dura esta visita */ }
   }
 
-  restore() {
+  private restore(): void {
     try {
-      const s = JSON.parse(localStorage.getItem('flower:siembra'));
+      const s: unknown = JSON.parse(localStorage.getItem('flower:siembra') ?? 'null');
       if (Array.isArray(s) && s.length === SPECIES.length && s.every((L) => Array.isArray(L) && L.length % 8 === 0 && L.every(Number.isFinite))) this.flowers.planted = s;
     } catch { /* guardado ilegible: se ignora */ }
   }
 
-  get plantedCount() { return this.flowers.planted.reduce((a, L) => a + L.length / 8, 0); }
-  clearPlanted() { this.flowers.planted = SPECIES.map(() => []); this.flowers.dirty = true; this.save(); }
+  get plantedCount(): number { return this.flowers.planted.reduce((a, L) => a + L.length / 8, 0); }
+  clearPlanted(): void { this.flowers.planted = SPECIES.map(() => []); this.flowers.dirty = true; this.save(); }
 
   /** Solo para depurar: cámara fija frente a una flor plantada. */
-  inspect(s, d = 0.3, pitch = -0.5) {
+  inspect(s: number, d = 0.3, pitch = -0.5): void {
     const c = this.controls;
     this.flowers.planted[s] = [];
     const x = -14.2, z = pathZ(-14.2);
@@ -325,9 +392,9 @@ export class World {
     c.freeze = [x + g.headX * 1.15 + d * Math.cos(pitch), heightAt(x, z) + g.headY * 1.15 - Math.sin(pitch) * d, z, Math.PI / 2, pitch];
   }
 
-  start() {
+  start(): void {
     let last = performance.now();
-    const loop = (t) => {
+    const loop = (t: number) => {
       this.raf = requestAnimationFrame(loop);
       const dt = (t - last) / 1000;
       last = t;
@@ -338,7 +405,7 @@ export class World {
     this.raf = requestAnimationFrame(loop);
   }
 
-  dispose() {
+  dispose(): void {
     cancelAnimationFrame(this.raf);
     this.muerto = true;
     removeEventListener('resize', this.onresize);

@@ -1,0 +1,2 @@
+[run]
+bun = true # vite, svelte-kit y svelte-check corren con Bun, no con Node

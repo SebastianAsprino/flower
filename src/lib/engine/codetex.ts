@@ -1,11 +1,11 @@
 // Una página con el código fuente real de las flores, lista para pegarse a los pétalos.
 import * as THREE from 'three';
-import source from './botany.js?raw';
+import source from './botany.ts?raw';
 
-export function makeCodeTexture(N = 2048) {
+export function makeCodeTexture(N = 2048): THREE.CanvasTexture {
   const rows = 64, cols = 128, c = document.createElement('canvas');
   c.width = c.height = N;
-  const g = c.getContext('2d');
+  const g = c.getContext('2d')!;
   g.fillStyle = '#000';
   g.fillRect(0, 0, N, N);
   g.scale(N / 2048, N / 2048);

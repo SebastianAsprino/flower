@@ -1,9 +1,10 @@
 // Lo que flota: pétalos, polen a contraluz, luciérnagas y mariposas. Todo se calcula en el shader.
 import * as THREE from 'three';
-import { COMMON } from './glsl.js';
-import { mulberry } from './noise.js';
+import { COMMON } from './glsl.ts';
+import { mulberry } from './noise.ts';
+import type { Uniforms } from './types.ts';
 
-function quads(n, seed) {
+function quads(n: number, seed: number): THREE.InstancedBufferGeometry {
   const rng = mulberry(seed), g = new THREE.InstancedBufferGeometry(), a = new Float32Array(n * 4);
   for (let i = 0; i < a.length; i++) a[i] = rng();
   g.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0], 3));
@@ -12,7 +13,7 @@ function quads(n, seed) {
   g.instanceCount = n;
   return g;
 }
-const add = (scene, geo, vertexShader, fragmentShader, uniforms, o = {}) => {
+const add = (scene: THREE.Scene, geo: THREE.BufferGeometry, vertexShader: string, fragmentShader: string, uniforms: Uniforms, o: THREE.ShaderMaterialParameters = {}) => {
   const m = new THREE.Mesh(geo, new THREE.ShaderMaterial({ vertexShader, fragmentShader, uniforms, side: THREE.DoubleSide, ...o }));
   m.frustumCulled = false;
   scene.add(m);
@@ -26,7 +27,7 @@ vec3 wrap(vec3 v, vec3 box){ vec3 c = vec3(uCam.x,0.,uCam.z); vec3 q = iR.xyz*bo
 mat3 rot(vec3 a){ vec3 c=cos(a),s=sin(a); return mat3(c.y*c.z,c.y*s.z,-s.y, s.x*s.y*c.z-c.x*s.z,s.x*s.y*s.z+c.x*c.z,s.x*c.y, c.x*s.y*c.z+s.x*s.z,c.x*s.y*s.z-s.x*c.z,c.x*c.y); }
 `;
 
-export function makeParticles(U, scene) {
+export function makeParticles(U: Uniforms, scene: THREE.Scene): void {
   // pétalos de cerezo; abundan bajo los árboles
   add(scene, quads(900, 5), /* glsl */ `${WRAP}
     varying vec2 vQ; varying vec3 vN,vW; varying float vR;

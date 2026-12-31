@@ -1,7 +1,8 @@
 // El campo: relieve, sendero, árboles y dónde crece cada especie.
 import * as THREE from 'three';
-import { perlin, fbm, smooth, lerp, clamp, mulberry } from './noise.js';
-import { SEMILLA } from '../config.js';
+import { perlin, fbm, smooth, lerp, clamp, mulberry } from './noise.ts';
+import { SEMILLA } from '../config.ts';
+import { SPECIES } from './species.ts';
 
 export const TILE = 512;
 const HN = 512; // 1 m por texel
@@ -9,51 +10,50 @@ const FN = 1024; // 0.5 m por texel
 const DN = 256; // 2 m por texel
 const TAU = Math.PI * 2;
 
-export const SPECIES = ['rosa', 'amapola', 'margarita', 'lavanda', 'aciano', 'cosmos'];
-export const LATIN = {
-  rosa: 'Rosa × centifolia',
-  amapola: 'Papaver rhoeas',
-  margarita: 'Leucanthemum vulgare',
-  lavanda: 'Lavandula angustifolia',
-  aciano: 'Centaurea cyanus',
-  cosmos: 'Cosmos bipinnatus',
-};
+/** Un cerezo: dónde está, su escala y su semilla. */
+export interface Tree { x: number; z: number; s: number; seed: number }
+export interface Stage { x: number; z: number }
+/** Grupo de bailarinas. `n`: cuántas son · `r`: radio en metros · `stage`: grupo grande junto al sendero. */
+export interface Group { x: number; z: number; n: number; r: number; stage: boolean }
+/** `clip`: índice en CLIPS · `g`: grupo al que pertenece · `h`: metros de alto · `flip`: espejo · `t`: desfase en segundos. */
+export interface Dancer { x: number; z: number; clip: number; g: number; h: number; flip: number; t: number }
+
 // color medio (lineal) de cada especie, para teñir la pradera a lo lejos
 const MEAN = [
   [0.72, 0.2, 0.27], [0.72, 0.035, 0.012], [0.75, 0.73, 0.6],
   [0.24, 0.12, 0.52], [0.06, 0.12, 0.62], [0.72, 0.16, 0.42],
 ];
 
-export const pathZ = (x) =>
+export const pathZ = (x: number) =>
   13 * Math.sin((TAU * x * 2) / TILE) + 5 * Math.sin((TAU * x * 5) / TILE + 1) + 1.2 * Math.sin((TAU * x * 23) / TILE);
 
-const T = (x, off, s, seed) => ({ x, z: pathZ(x) + off, s, seed });
+const T = (x: number, off: number, s: number, seed: number): Tree => ({ x, z: pathZ(x) + off, s, seed });
 export const TREES = [T(-40, -7.5, 1.12, 3), T(74, 27, 0.9, 7), T(150, -60, 1.0, 12), T(-140, 72, 1.05, 21), T(-215, -95, 0.95, 33)];
 
 // grupos grandes junto al sendero: el primero pasando la loma del cerezo y otro cada 76 m
-export const STAGES = [-76, -152, -228, 208, 132].map((x, i) => ({ x, z: pathZ(x) + (i % 2 ? -5.5 : 5) }));
+export const STAGES: Stage[] = [-76, -152, -228, 208, 132].map((x, i) => ({ x, z: pathZ(x) + (i % 2 ? -5.5 : 5) }));
 
-const wrapD = (d) => d - TILE * Math.round(d / TILE);
-const mod = (a, n) => ((a % n) + n) % n;
+const wrapD = (d: number) => d - TILE * Math.round(d / TILE);
+const mod = (a: number, n: number) => ((a % n) + n) % n;
 
 // Las bailarinas, regadas al azar por todo el mapa: muchas solas, otras en parejas o en grupos.
-// clip: índice en CLIPS · h: metros de alto · g: grupo al que pertenece
-export const CLIPS = [{ id: 'baile', h: 1.15 }, { id: 'giro', h: 0.8 }, { id: 'saludo', h: 0.8 }, { id: 'conejo', h: 0.72 }];
+// h: metros de alto
+export const CLIPS = [{ id: 'baile', h: 1.15 }, { id: 'giro', h: 0.8 }, { id: 'saludo', h: 0.8 }, { id: 'conejo', h: 0.72 }] as const;
 export const { GROUPS, DANCERS } = (() => {
-  const rng = mulberry(SEMILLA), GROUPS = [], DANCERS = [];
-  const dist = (a, x, z) => Math.hypot(wrapD(a.x - x), wrapD(a.z - z));
+  const rng = mulberry(SEMILLA), GROUPS: Group[] = [], DANCERS: Dancer[] = [];
+  const dist = (a: Stage, x: number, z: number) => Math.hypot(wrapD(a.x - x), wrapD(a.z - z));
   const pick = () => { const r = rng(); return r < 0.56 ? 0 : r < 0.76 ? 1 : r < 0.9 ? 2 : 3; };
-  const add = (x, z, n, stage) => {
-    const g = GROUPS.length, r = 0.4 + 0.72 * Math.sqrt(n), main = stage ? 0 : pick(), t = rng() * 60, mine = [];
+  const add = (x: number, z: number, n: number, stage = false) => {
+    const g = GROUPS.length, r = 0.4 + 0.72 * Math.sqrt(n), main = stage ? 0 : pick(), t = rng() * 60, mine: Dancer[] = [];
     for (let i = 0, k = 0; i < n && k < 400; k++) {
       const a = rng() * TAU, q = n > 1 ? r * Math.sqrt(rng()) : 0, px = x + Math.cos(a) * q, pz = z + Math.sin(a) * q;
       if (Math.abs(wrapD(pz - pathZ(px))) < 1.7 || mine.some((d) => dist(d, px, pz) < 0.95)) continue;
       const clip = rng() < 0.7 ? main : pick();
       // casi todo el grupo va al mismo paso; alguna se pierde
-      const d = { x: px, z: pz, clip, g, h: CLIPS[clip].h * (0.9 + 0.22 * rng()), flip: rng() < 0.5 ? -1 : 1, t: rng() < 0.75 ? t : rng() * 60 };
+      const d: Dancer = { x: px, z: pz, clip, g, h: CLIPS[clip].h * (0.9 + 0.22 * rng()), flip: rng() < 0.5 ? -1 : 1, t: rng() < 0.75 ? t : rng() * 60 };
       mine.push(d); DANCERS.push(d); i++;
     }
-    GROUPS.push({ x, z, n: mine.length, r, stage: !!stage });
+    GROUPS.push({ x, z, n: mine.length, r, stage });
   };
   for (const s of STAGES) add(s.x, s.z, 7, true);
   for (let k = 0; k < 9000 && GROUPS.length < 620; k++) {
@@ -70,7 +70,7 @@ export const { GROUPS, DANCERS } = (() => {
 })();
 
 /** Recorre los texeles de una grilla n×n a menos de r metros de (x, z). */
-function splat(n, x, z, r, fn) {
+function splat(n: number, x: number, z: number, r: number, fn: (texel: number, d: number) => void): void {
   const k = n / TILE, q = Math.ceil(r * k), ci = Math.round(x * k), cj = Math.round(z * k);
   for (let j = cj - q; j <= cj + q; j++)
     for (let i = ci - q; i <= ci + q; i++) {
@@ -113,7 +113,7 @@ function buildHeight() {
   for (const g of GROUPS) splat(HN, g.x, g.z, g.r + 6, (k, d) => { heightData[k] += (g.stage ? 1.5 : g.n > 3 ? 0.85 : 0.35) * smooth(g.r + 6, 0, d); });
 }
 
-export function heightAt(x, z) {
+export function heightAt(x: number, z: number): number {
   const u = mod(x, TILE), v = mod(z, TILE);
   const i = Math.floor(u), j = Math.floor(v), fu = u - i, fv = v - j;
   const i1 = (i + 1) % HN, j1 = (j + 1) % HN, i0 = i % HN, j0 = j % HN;
@@ -128,7 +128,7 @@ function buildDensity() {
   for (let j = 0; j < DN; j++)
     for (let i = 0; i < DN; i++) {
       const x = wrapD(i * 2), z = wrapD(j * 2), u = i / DN, v = j / DN, k = j * DN + i;
-      const n = (f, s) => fbm(u * f, v * f, f, 3, s) * 1.35;
+      const n = (f: number, s: number) => fbm(u * f, v * f, f, 3, s) * 1.35;
       let tree = 1e9;
       for (const t of TREES) tree = Math.min(tree, Math.hypot(wrapD(x - t.x), wrapD(z - t.z)));
       const spawnRose = Math.exp(-((x + 6.5) ** 2 + (z - pathZ(-6.5) - 4.6) ** 2) / 9);
@@ -151,7 +151,7 @@ function buildDensity() {
 }
 
 /** Flores por m² de la especie s en (x, z). */
-export function densityAt(s, x, z) {
+export function densityAt(s: number, x: number, z: number): number {
   const u = mod(x / 2, DN), v = mod(z / 2, DN);
   const i = Math.floor(u) % DN, j = Math.floor(v) % DN, fu = u % 1, fv = v % 1, i1 = (i + 1) % DN, j1 = (j + 1) % DN;
   const d = dens[s];
@@ -160,12 +160,12 @@ export function densityAt(s, x, z) {
   return g * smooth(0.55, 1.5, p) * (1 - bare[mod(Math.round(z * 2), FN) * FN + mod(Math.round(x * 2), FN)]);
 }
 
-function tex(data, n, type, format, mip) {
-  const t = new THREE.DataTexture(data, n, n, format, type);
+function tex(data: Uint8Array<ArrayBuffer> | Uint16Array<ArrayBuffer>, n: number, type: THREE.TextureDataType, mip = false): THREE.DataTexture {
+  const t = new THREE.DataTexture(data, n, n, THREE.RGBAFormat, type);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.magFilter = THREE.LinearFilter;
   t.minFilter = mip ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
-  t.generateMipmaps = !!mip;
+  t.generateMipmaps = mip;
   t.anisotropy = mip ? 4 : 1;
   t.needsUpdate = true;
   return t;
@@ -211,18 +211,18 @@ export function buildField() {
       const a = dens[s][k] * area[s];
       r += MEAN[s][0] * a; g += MEAN[s][1] * a; b += MEAN[s][2] * a; w += a;
     }
-    const c = (q) => 255 * Math.sqrt(clamp(w ? q / w : 0));
+    const c = (q: number) => 255 * Math.sqrt(clamp(w ? q / w : 0));
     C.set([c(r), c(g), c(b), 255 * clamp(w * 6.5)], k * 4);
   }
 
   return {
-    height: tex(H, HN, THREE.HalfFloatType, THREE.RGBAFormat),
-    field: tex(F, FN, THREE.UnsignedByteType, THREE.RGBAFormat, true),
-    tint: tex(C, DN, THREE.UnsignedByteType, THREE.RGBAFormat, true),
+    height: tex(H, HN, THREE.HalfFloatType),
+    field: tex(F, FN, THREE.UnsignedByteType, true),
+    tint: tex(C, DN, THREE.UnsignedByteType, true),
   };
 }
 
-export function buildNoiseTexture() {
+export function buildNoiseTexture(): THREE.DataTexture {
   const n = 512, d = new Uint8Array(n * n * 4);
   const f = [new Float32Array(n * n), new Float32Array(n * n), new Float32Array(n * n)];
   for (let j = 0; j < n; j++)
@@ -239,5 +239,5 @@ export function buildNoiseTexture() {
   });
   let s = 12345;
   for (let k = 0; k < n * n; k++) { s = (Math.imul(s, 1103515245) + 12345) >>> 0; d[k * 4 + 3] = (s >>> 16) & 255; }
-  return tex(d, n, THREE.UnsignedByteType, THREE.RGBAFormat, true);
+  return tex(d, n, THREE.UnsignedByteType, true);
 }

@@ -3,11 +3,21 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
+  "packageManager": "bun@1.5.0",
+  "engines": {
+    "bun": ">=1.5"
+  },
+  "imports": {
+    "#lib/*": "./src/lib/*"
+  },
   "scripts": {
-    "dev": "vite",
+    "dev": "vite dev",
     "build": "vite build",
     "preview": "vite preview",
-    "bailes": "node scripts/hojas.mjs"
+    "prepare": "bun --bun svelte-kit sync || echo ''",
+    "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json && tsc -p scripts",
+    "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
+    "bailes": "bun scripts/hojas.ts"
   },
   "dependencies": {
     "@fontsource/baloo-2": "^5.3.1",
@@ -15,9 +25,15 @@
     "three": "^0.188.0"
   },
   "devDependencies": {
+    "@sveltejs/adapter-static": "^4.0.2",
+    "@sveltejs/kit": "^3.7.0",
     "@sveltejs/vite-plugin-svelte": "^7.4.0",
+    "@types/bun": "^1.5.0",
+    "@types/three": "^0.188.0",
     "sharp": "^0.35.6",
     "svelte": "^5.63.0",
+    "svelte-check": "^4.8.2",
+    "typescript": "^6.0.3",
     "vite": "^8.4.6"
   }
 }

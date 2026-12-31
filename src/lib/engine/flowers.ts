@@ -1,9 +1,12 @@
 // Siembra: decide qué flor crece dónde y dibuja miles por instanciado en cuatro niveles de detalle.
 import * as THREE from 'three';
-import { COMMON } from './glsl.js';
-import { SPECIES, densityAt, heightAt } from './field.js';
-import { grow } from './botany.js';
-import { hash2, mulberry } from './noise.js';
+import { COMMON } from './glsl.ts';
+import { densityAt, heightAt } from './field.ts';
+import { grow, type Porte } from './botany.ts';
+import { hash2, mulberry } from './noise.ts';
+import { SPECIES } from './species.ts';
+import type { Perfil } from './quality.ts';
+import type { Uniforms } from './types.ts';
 
 const CELL = 8;
 const MAX = [220, 2200, 9000, 26000];
@@ -174,14 +177,51 @@ void main(){
   gl_FragColor = vec4(applyFog(c,vW),1.);
 }`;
 
+/** Un nivel de detalle de una especie: su malla, su sombra y lo que cambia por flor (iA, iB en el shader). */
+interface Lod {
+  geo: THREE.InstancedBufferGeometry;
+  n: number;
+  mesh: THREE.Mesh;
+  sm: THREE.Mesh | null;
+  a: THREE.InstancedBufferAttribute;
+  b: THREE.InstancedBufferAttribute;
+}
+type Planta = Porte & { lods: Lod[] };
+/** Lista plana de flores, ocho números por cada una: x, y, z, giro, escala, semilla, inclinación, nacimiento. */
+type Lista = ArrayLike<number>;
+
+/** Reserva lugar para `max` flores en una malla. */
+function atributos(geo: THREE.InstancedBufferGeometry, max: number): Pick<Lod, 'a' | 'b'> {
+  const crear = () => new THREE.InstancedBufferAttribute(new Float32Array(max * 4), 4).setUsage(THREE.DynamicDrawUsage);
+  const a = crear(), b = crear();
+  geo.setAttribute('iA', a);
+  geo.setAttribute('iB', b);
+  return { a, b };
+}
+
 export class Flowers {
-  constructor(U, scene, shadowScene) {
-    this.U = U;
-    this.cells = new Map();
-    this.planted = SPECIES.map(() => []);
-    this.sp = SPECIES.map((name, s) => {
+  /** Lo que sembró la persona, por especie. Mismo formato que `Lista`. */
+  planted: number[][] = SPECIES.map(() => []);
+  dirty = true;
+  readonly sp: Planta[];
+
+  private readonly cells = new Map<number, Float32Array[]>();
+  private readonly last = new THREE.Vector4(1e9);
+  private readonly frustum = new THREE.Frustum();
+  private readonly m = new THREE.Matrix4();
+  private dir?: THREE.Vector3;
+  private tope: number[] = [];
+  // alcances en metros; los pone setQuality
+  private radius = 78;
+  private density = 1;
+  private near = 2.4;
+  private mid = 7;
+  private far = 19;
+
+  constructor(U: Uniforms, scene: THREE.Scene, shadowScene: THREE.Scene) {
+    this.sp = SPECIES.map((_, s) => {
       const g = grow(s);
-      const lods = g.lods.map((geo, q) => {
+      const lods = g.lods.map((geo, q): Lod => {
         geo.instanceCount = 0;
         const mat = new THREE.ShaderMaterial({
           vertexShader: VERT,
@@ -193,7 +233,7 @@ export class Flowers {
         const mesh = new THREE.Mesh(geo, mat);
         mesh.frustumCulled = false;
         scene.add(mesh);
-        let sm = null;
+        let sm: THREE.Mesh | null = null;
         if (q < 2) {
           const dm = new THREE.ShaderMaterial({
             vertexShader: VERT, fragmentShader: 'void main(){ gl_FragColor = vec4(1.); }',
@@ -203,28 +243,19 @@ export class Flowers {
           sm.frustumCulled = false;
           shadowScene.add(sm);
         }
-        return { geo, n: 0, mesh, sm }; // los atributos por flor los pone setQuality
+        return { geo, n: 0, mesh, sm, ...atributos(geo, 0) }; // setQuality les da su tamaño
       });
-      return { ...g, name, lods };
+      return { ...g, lods };
     });
-    this.last = new THREE.Vector4(1e9);
-    this.dirty = true;
-    this.frustum = new THREE.Frustum();
-    this.m = new THREE.Matrix4();
-    this.radius = 78;
-    this.density = 1;
-    this.near = 2.4;
-    this.mid = 7;
-    this.far = 19;
   }
 
-  setQuality(p) {
+  setQuality(p: Perfil): void {
     const tope = p.tope ?? MAX;
     if (tope !== this.tope) {
       this.tope = tope;
       for (const sp of this.sp) sp.lods.forEach((l, q) => {
         l.geo.dispose(); // suelta los buffers viejos de la GPU
-        for (const [k, name] of [['a', 'iA'], ['b', 'iB']]) l.geo.setAttribute(name, (l[k] = new THREE.InstancedBufferAttribute(new Float32Array(tope[q] * 4), 4).setUsage(THREE.DynamicDrawUsage)));
+        Object.assign(l, atributos(l.geo, tope[q]));
       });
     }
     this.radius = p.flores; this.density = p.densidad;
@@ -234,40 +265,36 @@ export class Flowers {
     for (const sp of this.sp) sp.lods.forEach((l, q) => { l.mesh.userData.off = (q === 0 && !p.cerca) || (q === 1 && !p.medio); });
   }
 
-  cell(cx, cz) {
+  /** Las flores silvestres de una celda, una lista por especie. */
+  private cell(cx: number, cz: number): Float32Array[] {
     const key = cx * 100003 + cz;
-    let c = this.cells.get(key);
-    if (c) return c;
+    const ya = this.cells.get(key);
+    if (ya) return ya;
     const rng = mulberry((hash2(cx, cz, 9) * 4294967296) >>> 0);
-    const lists = [];
-    let y0 = 1e9, y1 = -1e9;
+    const lists: Float32Array[] = [];
     for (let s = 0; s < 6; s++) {
-      const out = [];
+      const out: number[] = [];
       const peak = 10;
       const tries = CELL * CELL * peak;
       for (let i = 0; i < tries; i++) {
         const x = (cx + rng()) * CELL, z = (cz + rng()) * CELL, r = rng() * peak;
         if (r > densityAt(s, x, z)) continue;
-        const y = heightAt(x, z) - 0.01;
-        if (y < y0) y0 = y;
-        if (y > y1) y1 = y;
-        out.push(x, y, z, rng() * 6.2832, SCALE[s] * (0.78 + 0.45 * rng()), rng(), rng() * 0.12, -1);
+        out.push(x, heightAt(x, z) - 0.01, z, rng() * 6.2832, SCALE[s] * (0.78 + 0.45 * rng()), rng(), rng() * 0.12, -1);
       }
       lists.push(new Float32Array(out));
     }
-    c = { lists, y0, y1, cx: (cx + 0.5) * CELL, cz: (cz + 0.5) * CELL };
-    this.cells.set(key, c);
-    if (this.cells.size > 1600) this.cells.delete(this.cells.keys().next().value);
-    return c;
+    this.cells.set(key, lists);
+    if (this.cells.size > 1600) this.cells.delete(this.cells.keys().next().value!);
+    return lists;
   }
 
-  plant(s, x, z, t) {
+  plant(s: number, x: number, z: number, t: number): void {
     const r = Math.random;
     this.planted[s].push(x, heightAt(x, z) - 0.01, z, r() * 6.2832, SCALE[s] * (0.85 + 0.35 * r()), r(), r() * 0.1, t);
     this.dirty = true;
   }
 
-  push(sp, q, d, i) {
+  private push(sp: Planta, q: number, d: Lista, i: number): void {
     const l = sp.lods[q];
     if (l.n >= this.tope[q]) { if (q < 3) this.push(sp, q + 1, d, i); return; } // sin lugar: va con menos detalle
     const o = l.n++ * 4;
@@ -276,7 +303,7 @@ export class Flowers {
     B[o] = d[i + 4]; B[o + 1] = d[i + 5]; B[o + 2] = d[i + 6]; B[o + 3] = d[i + 7];
   }
 
-  update(camera) {
+  update(camera: THREE.Camera): void {
     const p = camera.position, dir = camera.getWorldDirection(new THREE.Vector3());
     const l = this.last;
     if (!this.dirty && Math.hypot(p.x - l.x, p.y - l.y, p.z - l.z) < 0.35 && this.dir && this.dir.dot(dir) > 0.9995) return;
@@ -287,7 +314,7 @@ export class Flowers {
     this.frustum.setFromProjectionMatrix(this.m);
     for (const sp of this.sp) for (const q of sp.lods) q.n = 0;
 
-    const R = this.radius, cc = [], c0x = Math.floor((p.x - R) / CELL), c1x = Math.floor((p.x + R) / CELL);
+    const R = this.radius, cc: [d: number, cx: number, cz: number][] = [], c0x = Math.floor((p.x - R) / CELL), c1x = Math.floor((p.x + R) / CELL);
     const c0z = Math.floor((p.z - R) / CELL), c1z = Math.floor((p.z + R) / CELL);
     const sph = new THREE.Sphere();
     for (let cz = c0z; cz <= c1z; cz++)
@@ -305,7 +332,7 @@ export class Flowers {
       const c = this.cell(cx, cz);
       const keep = Math.min(1, 1.15 - Math.max(0, d - R / 3) / (R * 0.96)) * this.density;
       for (let s = 0; s < 6; s++) {
-        const L = c.lists[s], sp = this.sp[s], n = Math.floor((L.length / 8) * keep) * 8;
+        const L = c[s], sp = this.sp[s], n = Math.floor((L.length / 8) * keep) * 8;
         for (let i = 0; i < n; i += 8) {
           const e = Math.hypot(L[i] - p.x, L[i + 1] - p.y, L[i + 2] - p.z) * (0.85 + 0.3 * L[i + 5]);
           this.push(sp, e < this.near ? 0 : e < this.mid ? 1 : e < this.far ? 2 : 3, L, i);
@@ -332,9 +359,9 @@ export class Flowers {
   }
 
   /** Flor más cercana al centro de la mirada. */
-  lookAt(origin, dir, reach = 2.6) {
-    let best = null, score = 0.16;
-    const test = (L, s) => {
+  lookAt(origin: THREE.Vector3, dir: THREE.Vector3, reach = 2.6): number | null {
+    let best: number | null = null, score = 0.16;
+    const test = (L: Lista, s: number) => {
       const sp = this.sp[s];
       for (let i = 0; i < L.length; i += 8) {
         const dx = L[i] - origin.x, dz = L[i + 2] - origin.z;
@@ -347,7 +374,7 @@ export class Flowers {
       }
     };
     const cx = Math.floor(origin.x / CELL), cz = Math.floor(origin.z / CELL);
-    for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) this.cell(cx + i, cz + j).lists.forEach(test);
+    for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) this.cell(cx + i, cz + j).forEach(test);
     this.planted.forEach(test);
     return best;
   }
